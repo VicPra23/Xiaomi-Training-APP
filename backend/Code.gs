@@ -14,9 +14,15 @@ const CONFIG = {
   MENSAJES_SHEET_NAME: "MENSAJES",
   PLANIFICACION_SHEET_NAME: "PLANIFICACION",
   MATERIALES_SHEET_NAME: "MATERIALES",
-  VERSION: "V53.8",
+  VERSION: "V54.0",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
+
+function _isAdminUser(user) {
+  const norm = String(user || "").trim().toLowerCase();
+  if (!norm) return false;
+  return CONFIG.ADMINS.some(function(a) { return String(a || "").trim().toLowerCase() === norm; });
+}
 
 // CONFIGURACIÓN DE COLUMNAS DINÁMICAS (V5.5)
 function _getColMap(sheet) {
@@ -150,7 +156,11 @@ function _getValuesCached(ssId, sheetName, forceRefresh = false) {
     const d = s.getDataRange().getValues();
     _writeCachedSheet(cache, key, d);
     return d;
-  } catch(e) { return []; }
+  } catch (e) {
+    const readError = new Error("Error al leer la hoja " + sheetName + ": " + (e && e.message ? e.message : String(e)));
+    readError.code = "SHEETS_READ_ERROR";
+    throw readError;
+  }
 }
 
 function _invalidateCache(ssId, sheetName) {
@@ -242,84 +252,105 @@ function _errorResponse(error) {
   };
 }
 
-function doGet(e) {
-  const p = e.parameter || {};
-  const action = (p.action || "").toString().trim();
-  const callback = /^[A-Za-z_$][0-9A-Za-z_$]{0,80}$/.test(p.callback || "") ? p.callback : "callback";
-  
-  let res = { status: "error", message: "Accion [" + action + "] no encontrada" };
+function _getIdempotentResult(key) {
+  if (!key) return null;
   try {
-    // `_t` solo evita el caché HTTP/JSONP del navegador. El recálculo de Sheets
-    // debe ocurrir únicamente cuando la interfaz solicita refresh explícito.
-    const forceRefresh = p.refresh === "true" || p.refresh === true;
-    if (action === "getLoginUsers") {
-      // Endpoint público mínimo para completar el selector de acceso.
-      // No expone contraseña, rol, sede, correo ni ningún otro dato privado.
-      res = getLoginUsers();
-    } else if (action === "calendarFeed" || action === "getCalendarFeed") {
-      // Endpoint para suscripción continua de calendarios nativos (iCal / Webcal / Google Calendar)
-      return _generateCalendarFeed(p);
-    } else {
-      const session = _requireSession(p, action === "getAdminData");
-      if (session.role !== "Admin") p.targetUser = session.user;
-      if (action === "getUsersList")      res = getUsersList();
-      if (action === "getVacationData")   res = getVacationData(session.role === "Admin" && p.user ? p.user : session.user, forceRefresh);
-      if (action === "getAdminData")      res = getAdminData(forceRefresh);
-      if (action === "getDashboardStats") res = getDashboardStats(p, session);
-      if (action === "getReportsHistory") res = getReportsHistory(p);
-      if (action === "getCitiesList")     res = getCitiesList();
-      if (action === "getFilterMetadata") res = getFilterMetadata();
-      if (action === "getMaterials")      res = getMaterialsCatalog();
-      if (action === "getMessages")       res = getMessages({ targetUser: session.user });
-      if (action === "getWeekly")         res = _matrixGetWeekly(p, session);
-    }
-  } catch(err) { res = _errorResponse(err); }
-  if (p.callback) {
-    return ContentService.createTextOutput(callback + "(" + JSON.stringify(res) + ")").setMimeType(ContentService.MimeType.JAVASCRIPT);
-  } else {
-    return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
+    const raw = CacheService.getScriptCache().get("IDEMP_" + _digest(key));
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
   }
+}
+
+function _setIdempotentResult(key, payload) {
+  if (!key || !payload) return;
+  try {
+    CacheService.getScriptCache().put("IDEMP_" + _digest(key), JSON.stringify(payload), 21600);
+  } catch (e) {}
+}
+
+function _dispatchAuthenticatedRead(action, p, session) {
+  const params = p || {};
+  const forceRefresh = params.refresh === "true" || params.refresh === true;
+  if (session.role !== "Admin") params.targetUser = session.user;
+  if (action === "getUsersList")      return getUsersList();
+  if (action === "getVacationData")   return getVacationData(session.role === "Admin" && params.user ? params.user : session.user, forceRefresh);
+  if (action === "getAdminData")      return getAdminData(forceRefresh);
+  if (action === "getDashboardStats") return getDashboardStats(params, session);
+  if (action === "getReportsHistory") return getReportsHistory(params);
+  if (action === "getCitiesList")     return getCitiesList();
+  if (action === "getFilterMetadata") return getFilterMetadata();
+  if (action === "getMaterials")      return getMaterialsCatalog();
+  if (action === "getMessages")       return getMessages({ targetUser: session.user });
+  if (action === "getWeekly")         return _matrixGetWeekly(params, session);
+  return { status: "error", message: "Accion [" + action + "] no encontrada" };
+}
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const action = (p.action || "").toString().trim();
+
+  if (action === "calendarFeed" || action === "getCalendarFeed") {
+    return _generateCalendarFeed(p);
+  }
+  let res;
+  try {
+    if (action === "getLoginUsers") {
+      res = getLoginUsers();
+    } else {
+      res = { status: "error", code: "METHOD_NOT_ALLOWED", message: "Usa POST para acciones autenticadas." };
+    }
+  } catch (err) {
+    res = _errorResponse(err);
+  }
+  return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
-    if (req.action === "login") {
+    const action = (req && req.action || "").toString().trim();
+    if (action === "getLoginUsers") {
+      return ContentService.createTextOutput(JSON.stringify(getLoginUsers())).setMimeType(ContentService.MimeType.JSON);
+    }
+    if (action === "login") {
       return ContentService.createTextOutput(JSON.stringify(attemptLogin(req.user, req.pass))).setMimeType(ContentService.MimeType.JSON);
     }
-    if (req.action === "logout") {
+    if (action === "logout") {
       _destroySession(req.token);
       return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
     }
-    const adminActions = ["updateRequest", "modifyExtra", "modifyBase", "adminProcessSelection"];
-    const session = _requireSession(req, adminActions.indexOf(req.action) !== -1);
+    const adminActions = ["getAdminData", "updateRequest", "modifyExtra", "modifyBase", "adminProcessSelection"];
+    const session = _requireSession(req, adminActions.indexOf(action) !== -1);
+    const readActions = ["getUsersList", "getVacationData", "getAdminData", "getDashboardStats", "getReportsHistory", "getCitiesList", "getFilterMetadata", "getMaterials", "getMessages", "getWeekly"];
     let res = { status: "error", message: "Accion no encontrada" };
-    if (req.action === "saveReport") {
+    if (readActions.indexOf(action) !== -1) {
+      res = _dispatchAuthenticatedRead(action, req, session);
+    } else if (action === "saveReport") {
       if (session.role !== "Admin") req.data.trainer = session.user;
-      res = handleSaveReport(req.data, req.photos);
-    }
-    if (req.action === "updateReport")    res = updateReport(req, session);
-    if (req.action === "deleteReport")    res = deleteReport(req, session);
-    if (req.action === "requestVacation") {
+      res = handleSaveReport(req.data, req.photos, req.requestId);
+    } else if (action === "updateReport")    res = updateReport(req, session);
+    else if (action === "deleteReport")      res = deleteReport(req, session);
+    else if (action === "requestVacation") {
       req.user = session.user;
       res = handleRequestVacation(req);
     }
-    if (req.action === "updateRequest")   res = updateRequestStatus(req.id, req.status);
-    if (req.action === "modifyExtra")     res = modifyExtraDays(req.user, req.delta);
-    if (req.action === "modifyBase")      res = modifyBaseDays(req.user, req.delta);
-    if (req.action === "markMessageRead") res = handleMarkMessageRead(req, session);
-    if (req.action === "markAllMessagesRead") {
+    else if (action === "updateRequest")   res = updateRequestStatus(req.id, req.status);
+    else if (action === "modifyExtra")     res = modifyExtraDays(req.user, req.delta);
+    else if (action === "modifyBase")      res = modifyBaseDays(req.user, req.delta);
+    else if (action === "markMessageRead") res = handleMarkMessageRead(req, session);
+    else if (action === "markAllMessagesRead") {
       req.user = session.user;
       res = handleMarkAllMessagesRead(req);
     }
-    if (req.action === "saveAssignment" || req.action === "saveMatrixAssignment") {
+    else if (action === "saveAssignment" || action === "saveMatrixAssignment") {
       if (session.role !== "Admin") req.user = session.user;
       req.modifiedBy = session.user;
       res = _matrixSaveAssignment(req, session);
     }
-    if (req.action === "transferAssignment") res = _matrixTransfer(req, session);
-    if (req.action === "adminProcessSelection") res = adminProcessSelection(req);
-    if (req.action === "exportCustomPDF") {
+    else if (action === "transferAssignment") res = _matrixTransfer(req, session);
+    else if (action === "adminProcessSelection") res = adminProcessSelection(req);
+    else if (action === "exportCustomPDF") {
       if (session.role !== "Admin") req.targetUser = session.user;
       res = generateCustomPDF(req);
     }
@@ -877,7 +908,13 @@ function runVacationPeriodRollover(targetPeriodStartYear, force = false, skipLoc
   }
 
   try {
-    notifications.forEach(function(item) { notifyUser(item.user, item.text); });
+    if (notifications.length > 0) {
+      const baseTs = Date.now();
+      const notifRows = notifications.map(function(item, idx) {
+        return [baseTs + (idx * 10) + Math.floor(Math.random() * 10), new Date(), item.user, "System", item.text, "FALSE"];
+      });
+      _appendMessagesBatch(notifRows);
+    }
     if (result && result.status === "success") {
       const carriedUsers = result.users.filter(function(u) { return u.newExtra > 0; }).length;
       notifyAdmins("Cierre automático de vacaciones " + result.rolledPeriod + " completado. " + carriedUsers + " usuarios con días traspasados a Días Extras y " + result.archivedCount + " solicitudes archivadas.");
@@ -889,7 +926,8 @@ function runVacationPeriodRollover(targetPeriodStartYear, force = false, skipLoc
 
 // --- CORE VACATION LOGIC ---
 function getVacationData(user, forceRefresh = false, skipLock = false) {
-  if (!user) return { status: "error" };
+  if (!user) return { status: "error", message: "Usuario no especificado" };
+  try {
   try { _ensureVacationPeriodRollover(skipLock); } catch (rollErr) {}
   const activePeriodYear = _getCurrentVacationPeriodStartYear(new Date());
   const activeStartIso = activePeriodYear + "-02-01";
@@ -966,6 +1004,9 @@ function getVacationData(user, forceRefresh = false, skipLock = false) {
   }
   const occupiedDates = Array.from(new Set([...seenBase, ...seenExtra])).sort();
   return { status: "success", stats: { baseTotal: baseTotal, extraTotal: extra, usedBase: uB, usedExtra: uE, sede: userSede }, festivos: festivos, occupiedDates: occupiedDates, history: history };
+  } catch (e) {
+    return _errorResponse(e);
+  }
 }
 
 function handleRequestVacation(req) {
@@ -1065,34 +1106,38 @@ function _verifyPassword(stored, supplied) {
 }
 
 function attemptLogin(u, p) {
-  const d = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME);
-  const up = (p || "").toString().trim();
-  const normalizedUser = (u || "").toString().trim().toLowerCase();
-  for (let i = 1; i < d.length; i++) {
-    const storedPassword = (d[i][3] || "").toString().trim();
-    if ((d[i][0] || "").toString().trim().toLowerCase() === normalizedUser && _verifyPassword(storedPassword, up)) {
-      const isAdmin = CONFIG.ADMINS.some(a => d[i][0].toString().toLowerCase() === a.toLowerCase()) || /Manager|Coordinator|Creator/i.test(d[i][0]);
-      if (storedPassword.indexOf("sha256$") !== 0) {
-        const rounds = 800;
-        const salt = Utilities.getUuid().replace(/-/g, "");
-        const upgraded = "sha256$" + rounds + "$" + salt + "$" + _hashPassword(up, salt, rounds);
-        SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID).getSheetByName(CONFIG.USUARIOS_SHEET_NAME).getRange(i + 1, 4).setValue(upgraded);
-        _invalidateCache(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME);
+  try {
+    const d = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME);
+    const up = (p || "").toString().trim();
+    const normalizedUser = (u || "").toString().trim().toLowerCase();
+    for (let i = 1; i < d.length; i++) {
+      const storedPassword = (d[i][3] || "").toString().trim();
+      if ((d[i][0] || "").toString().trim().toLowerCase() === normalizedUser && _verifyPassword(storedPassword, up)) {
+        const isAdmin = _isAdminUser(d[i][0]);
+        if (storedPassword.indexOf("sha256$") !== 0) {
+          const rounds = 800;
+          const salt = Utilities.getUuid().replace(/-/g, "");
+          const upgraded = "sha256$" + rounds + "$" + salt + "$" + _hashPassword(up, salt, rounds);
+          SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID).getSheetByName(CONFIG.USUARIOS_SHEET_NAME).getRange(i + 1, 4).setValue(upgraded);
+          _invalidateCache(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME);
+        }
+        const role = isAdmin ? "Admin" : "User";
+        const auth = _createSession(d[i][0], role);
+        return {
+          status: "success",
+          user: d[i][0],
+          name: d[i][1],
+          sede: d[i][2],
+          role: role,
+          token: auth.token,
+          expiresAt: auth.expiresAt
+        };
       }
-      const role = isAdmin ? "Admin" : "User";
-      const auth = _createSession(d[i][0], role);
-      return {
-        status: "success",
-        user: d[i][0],
-        name: d[i][1],
-        sede: d[i][2],
-        role: role,
-        token: auth.token,
-        expiresAt: auth.expiresAt
-      };
     }
+    return { status: "error", message: "Credenciales incorrectas" };
+  } catch (e) {
+    return _errorResponse(e);
   }
-  return { status: "error", message: "Credenciales incorrectas" };
 }
 
 function _reportNormalize(value) {
@@ -1127,6 +1172,7 @@ function _reportISO(date) {
 }
 
 function getDashboardStats(p, session) {
+  try {
   const force = p.refresh === 'true' || p.refresh === true;
   const now = new Date();
   const d = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME, force);
@@ -1309,6 +1355,9 @@ function getDashboardStats(p, session) {
     adminStats: { byAccount: statsByAccount, byTrainer: statsByTrainer },
     availableWeeks: Array.from(availableWeeks).sort((a,b) => a-b)
   };
+  } catch (e) {
+    return _errorResponse(e);
+  }
 }
 
 function getReportsHistory(p) {
@@ -1465,86 +1514,120 @@ function getReportsHistory(p) {
   } catch(e) { return { status: "error", message: e.toString() }; }
 }
 
+function _findReportRowIndex(s, reqIdRaw, fallbackRowIdx) {
+  const reqId = (reqIdRaw || "").toString().trim();
+  let rowIdx = -1;
+  if (reqId) {
+    const allData = s.getDataRange().getValues();
+    const idParts = reqId.match(/^RID_(\d+)_(\d+)$/);
+    const expectedTs = idParts ? Number(idParts[1]) : 0;
+    const tsMatches = [];
+    for (let i = allData.length - 1; i >= 1; i--) {
+      const dVal = allData[i][0];
+      let rowTs = 0;
+      if (dVal) {
+        const parsed = (dVal instanceof Date) ? dVal : new Date(dVal);
+        rowTs = isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+      }
+      if ("RID_" + rowTs + "_" + i === reqId) {
+        rowIdx = i + 1;
+        break;
+      }
+      if (expectedTs > 0 && rowTs === expectedTs) {
+        tsMatches.push(i + 1);
+      }
+    }
+    if (rowIdx === -1 && tsMatches.length === 1) {
+      rowIdx = tsMatches[0];
+    }
+  }
+  if (rowIdx === -1 && fallbackRowIdx !== undefined) {
+    const parsedRowIdx = parseInt(fallbackRowIdx, 10);
+    if (parsedRowIdx >= 2 && parsedRowIdx <= s.getLastRow()) {
+      rowIdx = parsedRowIdx;
+    }
+  }
+  return rowIdx;
+}
+
 function updateReport(p, session) {
+  let notifyTrainerTarget = null;
+  let result = null;
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
-    lock.waitLock(10000);
     let data = p.data;
     if (typeof data === 'string') data = JSON.parse(data);
     data = _validateReportData(data);
+
+    const reqKey = p.requestId ? ("update:" + String(p.requestId).trim()) : "";
+    if (reqKey) {
+      const cached = _getIdempotentResult(reqKey);
+      if (cached) return Object.assign({}, cached, { deduplicated: true });
+    }
+
+    const sessionUser = (session && session.user || "").toString().trim().toLowerCase();
+    const isAdmin = Boolean(session && session.role === "Admin");
+
+    // Pre-verificación fuera del lock para no subir fotos huérfanas sin permiso o fila válida
+    const ssPre = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const sPre = ssPre.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
+    const colMapPre = _getColMap(sPre);
+    const preRowIdx = _findReportRowIndex(sPre, p.id, p.rowIdx);
+    if (preRowIdx < 2) {
+      return { status: "error", message: "Error: No se ha encontrado un identificador o fila válida para actualizar el reporte." };
+    }
+    const preRow = sPre.getRange(preRowIdx, 1, 1, sPre.getLastColumn()).getValues()[0];
+    const preTrainer = (preRow[colMapPre.TRAINER] || preRow[1] || "").toString().trim().toLowerCase();
+    if (!isAdmin && preTrainer !== sessionUser) {
+      return { status: "error", message: "No tienes permiso para editar." };
+    }
+
+    // Subida a Drive ANTES de adquirir ScriptLock
+    const photoUpload = _uploadPhotosDetailed(p.photos, data);
+    const newPhotoUrls = photoUpload.urls;
+    const keptPhotos = (data.existingPhotos || "").toString().trim();
+    let finalPhotos = keptPhotos;
+    if (newPhotoUrls.length > 0) {
+      finalPhotos = keptPhotos ? (keptPhotos + "\n" + newPhotoUrls.join("\n")) : newPhotoUrls.join("\n");
+    }
+
+    lock.waitLock(10000);
+    locked = true;
+
+    if (reqKey) {
+      const cachedInside = _getIdempotentResult(reqKey);
+      if (cachedInside) return Object.assign({}, cachedInside, { deduplicated: true });
+    }
+
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
     const s = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
     const colMap = _getColMap(s);
-
-    let rowIdx = -1;
-    const reqId = (p.id || "").toString().trim();
-    if (reqId) {
-      const allData = s.getDataRange().getValues();
-      const idParts = reqId.match(/^RID_(\d+)_(\d+)$/);
-      const expectedTs = idParts ? Number(idParts[1]) : 0;
-      let tsMatches = [];
-      for (let i = allData.length - 1; i >= 1; i--) {
-        const dVal = allData[i][0];
-        let rowTs = 0;
-        if (dVal) {
-          const parsed = (dVal instanceof Date) ? dVal : new Date(dVal);
-          rowTs = isNaN(parsed.getTime()) ? 0 : parsed.getTime();
-        }
-        if ("RID_" + rowTs + "_" + i === reqId) {
-          rowIdx = i + 1;
-          break;
-        }
-        if (expectedTs > 0 && rowTs === expectedTs) {
-          tsMatches.push(i + 1);
-        }
-      }
-      if (rowIdx === -1 && tsMatches.length === 1) {
-        rowIdx = tsMatches[0];
-      }
-    }
-    if (rowIdx === -1) {
-      const parsedRowIdx = parseInt(p.rowIdx, 10);
-      if (parsedRowIdx >= 2 && parsedRowIdx <= s.getLastRow()) {
-        rowIdx = parsedRowIdx;
-      }
-    }
+    const rowIdx = _findReportRowIndex(s, p.id, p.rowIdx);
     if (rowIdx < 2) {
       return { status: "error", message: "Error: No se ha encontrado un identificador o fila válida para actualizar el reporte." };
     }
-    
+
     const currentRow = s.getRange(rowIdx, 1, 1, s.getLastColumn()).getValues()[0];
     const existingTrainer = (currentRow[colMap.TRAINER] || currentRow[1] || "").toString().trim().toLowerCase();
     let incomingTrainer = (data.trainer || "").toString().trim().toLowerCase();
-    const sessionUser = (session && session.user || "").toString().trim().toLowerCase();
-    const isAdmin = Boolean(session && session.role === "Admin");
-    
+
     if (!isAdmin && existingTrainer !== sessionUser) {
-        return { status: "error", message: "No tienes permiso para editar." };
+      return { status: "error", message: "No tienes permiso para editar." };
     }
     if (!isAdmin) {
       data.trainer = currentRow[colMap.TRAINER] || currentRow[1];
       incomingTrainer = existingTrainer;
     }
 
-    var photoUpload = _uploadPhotosDetailed(p.photos, data);
-    var newPhotoUrls = photoUpload.urls;
-    // IMPORTANTE: Respetar la selección de fotos del frontend (permite borrar fotos antiguas)
-    const keptPhotos = (data.existingPhotos || "").toString().trim();
-    
-    let finalPhotos = keptPhotos;
-    if (newPhotoUrls.length > 0) {
-        finalPhotos = keptPhotos ? (keptPhotos + "\n" + newPhotoUrls.join("\n")) : newPhotoUrls.join("\n");
-    }
-
     // Limpiar y convertir a número
     const cleanNum = (v) => {
-        if (v === undefined || v === null || v === "") return 0;
-        const s = v.toString().replace(',', '.').replace(/[^0-9.]/g, '');
-        return parseFloat(s) || 0;
+      if (v === undefined || v === null || v === "") return 0;
+      const str = v.toString().replace(',', '.').replace(/[^0-9.]/g, '');
+      return parseFloat(str) || 0;
     };
 
     const rowData = [...currentRow];
-    
     if (colMap.TRAINER !== undefined) rowData[colMap.TRAINER] = data.trainer;
     if (colMap.FECHA !== undefined) rowData[colMap.FECHA] = data.fecha;
     if (colMap.CUENTA !== undefined) rowData[colMap.CUENTA] = data.cuenta;
@@ -1562,13 +1645,28 @@ function updateReport(p, session) {
     if (colMap.DISP_ECO !== undefined) rowData[colMap.DISP_ECO] = data.dispositivos_no_movil;
     if (colMap.COMENTARIOS !== undefined) rowData[colMap.COMENTARIOS] = data.comentarios;
     if (colMap.FOTOS !== undefined) rowData[colMap.FOTOS] = finalPhotos;
-    
+
     s.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
-    if (isAdmin && existingTrainer !== incomingTrainer) notifyUser(currentRow[1], "Se ha actualizado un reporte. Revísalo en tu historial", "Admin");
-    
+    if (isAdmin && existingTrainer !== incomingTrainer) {
+      notifyTrainerTarget = currentRow[1];
+    }
+
     _invalidateCache(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
-    return { status: "success", message: "Reporte editado correctamente", uploadedPhotos: newPhotoUrls.length, failedPhotos: photoUpload.failed };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    result = { status: "success", message: "Reporte editado correctamente", uploadedPhotos: newPhotoUrls.length, failedPhotos: photoUpload.failed };
+    if (reqKey) _setIdempotentResult(reqKey, result);
+  } catch(e) {
+    return { status: "error", message: e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      lock.releaseLock();
+    }
+  }
+
+  if (notifyTrainerTarget) {
+    try { notifyUser(notifyTrainerTarget, "Se ha actualizado un reporte. Revísalo en tu historial", "Admin"); } catch (notifErr) {}
+  }
+  return result;
 }
 
 function deleteReport(p, session) {
@@ -1621,49 +1719,57 @@ function getWeekNumber(d) {
 }
 
 function getCitiesList() {
-  const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
-  const s = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
-  const colMap = _getColMap(s);
-  const d = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
-  return { status:"success", data:Array.from(new Set(d.slice(1).map(r=>(r[colMap.CIUDAD]||"").toString().trim()).filter(Boolean))) };
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const s = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
+    const colMap = _getColMap(s);
+    const d = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
+    return { status:"success", data:Array.from(new Set(d.slice(1).map(r=>(r[colMap.CIUDAD]||"").toString().trim()).filter(Boolean))) };
+  } catch (e) {
+    return _errorResponse(e);
+  }
 }
 
 function getFilterMetadata() {
-  const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
-  const s = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
-  const colMap = _getColMap(s);
-  const d = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
-  
-  var ys = new Set(), ms = new Set(), devs = new Set(), accounts = new Set(), methodologies = new Set(), contents = new Set();
-  var mNames = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
-  
-  for (var i=1; i<d.length; i++) {
-    var fVal = colMap.FECHA !== undefined ? d[i][colMap.FECHA] : d[i][2];
-    if (!fVal) continue;
-    var dO = parseDateStable(fVal);
-    if(dO) { ys.add(dO.getFullYear().toString()); ms.add(mNames[dO.getMonth()]); }
-    if(d[i][colMap.CUENTA]) accounts.add(d[i][colMap.CUENTA].toString().trim());
-    if(d[i][colMap.METODOLOGIA]) methodologies.add(d[i][colMap.METODOLOGIA].toString().trim());
-    if(d[i][colMap.CONTENIDOS]) contents.add(d[i][colMap.CONTENIDOS].toString().trim());
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const s = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
+    const colMap = _getColMap(s);
+    const d = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
     
-    var d1 = (d[i][colMap.DISP_MOVIL]||"").toString().split(',');
-    var d2 = (d[i][colMap.DISP_ECO]||"").toString().split(',');
-    d1.concat(d2).forEach(item => {
-      var t = item.trim();
-      if(t && t !== "0" && t !== "-") devs.add(t);
-    });
-  }
-  return {
-    status: "success", 
-    data: {
-      years: Array.from(ys).sort().reverse(),
-      months: Array.from(ms),
-      devices: Array.from(devs).sort(),
-      accounts: Array.from(accounts).sort(),
-      methodologies: Array.from(methodologies).sort(),
-      contents: Array.from(contents).sort()
+    var ys = new Set(), ms = new Set(), devs = new Set(), accounts = new Set(), methodologies = new Set(), contents = new Set();
+    var mNames = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    
+    for (var i=1; i<d.length; i++) {
+      var fVal = colMap.FECHA !== undefined ? d[i][colMap.FECHA] : d[i][2];
+      if (!fVal) continue;
+      var dO = parseDateStable(fVal);
+      if(dO) { ys.add(dO.getFullYear().toString()); ms.add(mNames[dO.getMonth()]); }
+      if(d[i][colMap.CUENTA]) accounts.add(d[i][colMap.CUENTA].toString().trim());
+      if(d[i][colMap.METODOLOGIA]) methodologies.add(d[i][colMap.METODOLOGIA].toString().trim());
+      if(d[i][colMap.CONTENIDOS]) contents.add(d[i][colMap.CONTENIDOS].toString().trim());
+      
+      var d1 = (d[i][colMap.DISP_MOVIL]||"").toString().split(',');
+      var d2 = (d[i][colMap.DISP_ECO]||"").toString().split(',');
+      d1.concat(d2).forEach(item => {
+        var t = item.trim();
+        if(t && t !== "0" && t !== "-") devs.add(t);
+      });
     }
-  };
+    return {
+      status: "success", 
+      data: {
+        years: Array.from(ys).sort().reverse(),
+        months: Array.from(ms),
+        devices: Array.from(devs).sort(),
+        accounts: Array.from(accounts).sort(),
+        methodologies: Array.from(methodologies).sort(),
+        contents: Array.from(contents).sort()
+      }
+    };
+  } catch (e) {
+    return _errorResponse(e);
+  }
 }
 
 function _uploadPhotosDetailed(photos, data) {
@@ -1786,11 +1892,30 @@ function _validateReportData(input) {
   return result;
 }
 
-function handleSaveReport(data, photos) {
+function handleSaveReport(data, photos, requestId) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
-    lock.waitLock(10000);
     data = _validateReportData(data);
+
+    const reqKey = requestId ? ("save:" + String(requestId).trim()) : "";
+    if (reqKey) {
+      const cached = _getIdempotentResult(reqKey);
+      if (cached) return Object.assign({}, cached, { deduplicated: true });
+    }
+
+    // Subida a Drive ANTES de adquirir ScriptLock
+    var photoUpload = _uploadPhotosDetailed(photos, data);
+    var urlsString = photoUpload.urls.join("\n");
+
+    lock.waitLock(10000);
+    locked = true;
+
+    if (reqKey) {
+      const cachedInside = _getIdempotentResult(reqKey);
+      if (cachedInside) return Object.assign({}, cachedInside, { deduplicated: true });
+    }
+
     const s = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID).getSheetByName(CONFIG.REPORTES_SHEET_NAME);
     const colMap = _getColMap(s);
     
@@ -1800,9 +1925,6 @@ function handleSaveReport(data, photos) {
         const s = v.toString().replace(',', '.').replace(/[^0-9.]/g, '');
         return parseFloat(s) || 0;
     };
-
-    var photoUpload = _uploadPhotosDetailed(photos, data);
-    var urlsString = photoUpload.urls.join("\n");
     
     // Obtenemos el número real de columnas de la hoja
     const totalCols = Math.max(s.getLastColumn(), 20); // Asegura al menos 20 huecos de memoria
@@ -1831,8 +1953,15 @@ function handleSaveReport(data, photos) {
     
     s.appendRow(rowData);
     _invalidateCache(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
-    return { status:"success", uploadedPhotos: photoUpload.urls.length, failedPhotos: photoUpload.failed };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { lock.releaseLock(); }
+    const res = { status:"success", uploadedPhotos: photoUpload.urls.length, failedPhotos: photoUpload.failed };
+    if (reqKey) _setIdempotentResult(reqKey, res);
+    return res;
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      lock.releaseLock();
+    }
+  }
 }
 
 function getMessages(p) {
@@ -1842,9 +1971,9 @@ function getMessages(p) {
     const smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME) || ss.insertSheet(CONFIG.MENSAJES_SHEET_NAME);
     const d = smsg.getDataRange().getValues();
     const result = [];
+    const isAdmin = _isAdminUser(target);
     for (let i = 1; i < d.length; i++) {
         const rowTo = (d[i][2] || "").toString().toLowerCase();
-        const isAdmin = CONFIG.ADMINS.some(a => a.toLowerCase() === target) || /Manager|Coordinator|Creator/i.test(target);
         if ((rowTo === target) || (isAdmin && rowTo === "admin")) {
             result.push({ id: d[i][0], date: d[i][1], to: d[i][2], from: d[i][3], text: d[i][4], read: d[i][5] === true || (d[i][5] && d[i][5].toString().toUpperCase() === "TRUE") });
         }
@@ -1876,6 +2005,18 @@ function handleMarkMessageRead(p, session) {
     } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
 }
 
+function _appendMessagesBatch(rows) {
+    if (!rows || rows.length === 0) return;
+    try {
+        const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
+        let smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
+        if (!smsg) smsg = ss.insertSheet(CONFIG.MENSAJES_SHEET_NAME);
+        if (smsg.getLastRow() === 0) smsg.appendRow(["ID", "Date", "ToUser", "FromUser", "Text", "Read"]);
+        const startRow = smsg.getLastRow() + 1;
+        smsg.getRange(startRow, 1, rows.length, 6).setValues(rows);
+    } catch(e) {}
+}
+
 function handleMarkAllMessagesRead(p) {
     const lock = LockService.getScriptLock();
     try {
@@ -1885,14 +2026,21 @@ function handleMarkAllMessagesRead(p) {
         const smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
         if (!smsg) return { status: "success" };
         const d = smsg.getDataRange().getValues();
-        const isAdmin = CONFIG.ADMINS.some(a => a.toLowerCase() === target) || /Manager|Coordinator|Creator/i.test(target);
-        
-        for (let i = 1; i < d.length; i++) {
-            const rowTo = (d[i][2] || "").toString().toLowerCase();
-            const matches = (rowTo === target) || (isAdmin && rowTo === "admin");
-            if (matches && d[i][5].toString().toUpperCase() !== "TRUE") {
-                smsg.getRange(i+1, 6).setValue("TRUE");
+        const isAdmin = _isAdminUser(target);
+        if (d.length > 1) {
+            let changed = false;
+            const colF = [];
+            for (let i = 1; i < d.length; i++) {
+                const rowTo = (d[i][2] || "").toString().toLowerCase();
+                const matches = (rowTo === target) || (isAdmin && rowTo === "admin");
+                let val = d[i][5];
+                if (matches && val.toString().toUpperCase() !== "TRUE") {
+                    val = "TRUE";
+                    changed = true;
+                }
+                colF.push([val]);
             }
+            if (changed) smsg.getRange(2, 6, colF.length, 1).setValues(colF);
         }
         return { status: "success" };
     } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
@@ -1901,8 +2049,7 @@ function handleMarkAllMessagesRead(p) {
 function notifyAdmins(text, fromUser) {
     try {
         const safeUser = (fromUser || "").toString();
-        const isAdmin = CONFIG.ADMINS.some(a => a.toLowerCase() === safeUser.toLowerCase()) || /Manager|Coordinator|Creator/i.test(safeUser);
-        if (isAdmin) return;
+        if (_isAdminUser(safeUser)) return;
         const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
         let smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
         if (!smsg) smsg = ss.insertSheet(CONFIG.MENSAJES_SHEET_NAME);
@@ -1914,7 +2061,13 @@ function notifyAdmins(text, fromUser) {
 function notifyAllUsers(text) {
     try {
         const dU = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME);
-        dU.slice(1).forEach(r => notifyUser(r[0].toString(), text));
+        const baseTs = Date.now();
+        const rows = dU.slice(1)
+            .filter(function(r) { return r && r[0]; })
+            .map(function(r, idx) {
+                return [baseTs + (idx * 10) + Math.floor(Math.random()*10), new Date(), r[0].toString(), "System", text, "FALSE"];
+            });
+        _appendMessagesBatch(rows);
     } catch(e) {}
 }
 
@@ -2084,10 +2237,18 @@ function adminProcessSelection(req) {
       const smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
       if (smsg) {
           const dMsg = smsg.getDataRange().getValues();
-          for (let i = 1; i < dMsg.length; i++) {
-              if (dMsg[i][2] === "Admin" && (dMsg[i][4]||"").toString().includes(req.user) && dMsg[i][5].toString().toUpperCase() === "FALSE") {
-                  smsg.getRange(i+1, 6).setValue("TRUE");
+          if (dMsg.length > 1) {
+              let msgChanged = false;
+              const colF = [];
+              for (let i = 1; i < dMsg.length; i++) {
+                  let val = dMsg[i][5];
+                  if (dMsg[i][2] === "Admin" && (dMsg[i][4]||"").toString().includes(req.user) && val.toString().toUpperCase() === "FALSE") {
+                      val = "TRUE";
+                      msgChanged = true;
+                  }
+                  colF.push([val]);
               }
+              if (msgChanged) smsg.getRange(2, 6, colF.length, 1).setValues(colF);
           }
       }
 
@@ -3264,6 +3425,7 @@ function _matrixIndex(sheets, accounts, start, end) {
           }
           const day = {date: iso, user: label.account.user, slots: slots};
           day.items = slots.filter(slot => _matrixText(slot.cell)).map(slot => ({text: _matrixText(slot.cell), category: _matrixCategory(slot.cell, _matrixText(slot.cell)), native: slot.cell}));
+          day.version = _matrixVersion(day);
           days[key] = day;
         }
       });
@@ -3518,7 +3680,7 @@ function _generateCalendarFeed(p) {
   const year = parseInt(p.year || '', 10) || (new Date()).getFullYear();
   const start = year + "-01-01";
   const end = year + "-12-31";
-  const isAll = user === 'ALL' || ['Training Manager', 'Training Coordinator', 'Training Creator'].indexOf(user) !== -1;
+  const isAll = user.toUpperCase() === 'ALL' || _isAdminUser(user);
 
   let targetUser = user;
   let targetName = isAll ? 'Equipo Completo' : user;

@@ -94,3 +94,50 @@ test('failed history request keeps previous rows and shows retry button',async()
  const h=historyReader();h.ctx.loadHistory();assert.match(h.el('historyBody').innerHTML,/Previo/);h.run();h.waiting[0].reject(Error('mock offline'));await h.settle();
  assert.match(h.el('historyBody').innerHTML,/Previo/);assert.equal(h.ctx.window.dashboardHistoryData[0].id,'old-1');assert.equal(h.el('historyStatusBar')['data-state'],'error');assert.equal(h.el('historyRetry').hidden,false);assert.match(h.el('historyDataStatus').textContent,/Error de actualización/);
 });
+test('exportDashboardToPDF reads rangeFiltersContainer instead of missing rangeInputs',()=>{
+ assert.ok(!source.includes("getElementById('rangeInputs')"));
+ assert.ok(source.includes("getElementById('rangeFiltersContainer')"));
+});
+test('api.js uses POST JSON without token in URL and retries transparent cache invalidation',async()=>{
+ const apiSrc=fs.readFileSync(path.join(root,'src/services/api.js'),'utf8');
+ assert.ok(!apiSrc.includes('jsonp_'));
+ const fetchCalls=[];let sessionObj={token:'tok-1',user:'TM',expiresAt:Date.now()+60000};
+ const store=new Map();
+ const ctx={
+  window:{location:{hash:'#dashboard'}},
+  console,Date,Math,Map,Set,Array,Object,String,JSON,Error,TypeError,
+  AbortController:class{constructor(){this.signal={}}abort(){}},
+  setTimeout:()=>1,clearTimeout:()=>{},
+  localStorage:{getItem:k=>k==='userSession'?JSON.stringify(sessionObj):(store.get(k)||null),setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)},
+  document:{createElement:()=>{throw Error('Must not inject <script> for API calls');}},
+  fetch:async(url,opts)=>{
+   fetchCalls.push({url,opts});
+   const body=JSON.parse(opts.body);
+   if(fetchCalls.length===1){ctx.invalidateReadCache();return{ok:true,text:async()=>JSON.stringify({status:'success',pass:1})};}
+   return{ok:true,text:async()=>JSON.stringify({status:'success',pass:2,action:body.action})};
+  }
+ };
+ vm.createContext(ctx);vm.runInContext(apiSrc,ctx);
+ const res=await ctx.window.api.getDashboardStats({month:'Noviembre'});
+ assert.equal(fetchCalls.length,2);
+ assert.equal(fetchCalls[0].opts.method,'POST');
+ assert.ok(!fetchCalls[0].url.includes('token='));
+ assert.equal(res.pass,2);
+ sessionObj={token:'tok-2',user:'TM',expiresAt:Date.now()+60000};
+ ctx.fetch=async()=>({ok:true,text:async()=>{sessionObj={token:'tok-3',user:'TM',expiresAt:Date.now()+60000};return JSON.stringify({status:'success'});}});
+ const staleRes=await ctx.window.api.getUsersList();
+ assert.equal(staleRes.status,'stale');
+});
+test('ReportForm preserves raw editData strings and attaches idempotent requestId',()=>{
+ const rfSrc=fs.readFileSync(path.join(root,'src/views/ReportForm.js'),'utf8');
+ assert.ok(!rfSrc.includes('Object.fromEntries(Object.entries(editData).map'));
+ assert.ok(rfSrc.includes('requestId: currentSubmitRequestId'));
+ assert.ok(rfSrc.includes('saveReport(data, formattedPhotos, currentSubmitRequestId)'));
+});
+test('router makes TomSelect non-blocking, supports skip-link and avoids Login on unknown hash when authenticated',()=>{
+ const mainSrc=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+ assert.ok(mainSrc.includes('Promise.allSettled(['));
+ assert.ok(mainSrc.includes("querySelector('.skip-link')"));
+ assert.ok(mainSrc.includes("if (window.location.hash === '#dashboard') navigateRouter();"));
+ assert.ok(mainSrc.includes("if (user) { window.location.hash = '#dashboard'; return; }"));
+});

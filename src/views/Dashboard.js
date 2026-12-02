@@ -908,7 +908,7 @@ function renderDashboard(container) {
                 const hMet = document.getElementById('histFilterMethod');
                 if(hY && Array.isArray(res.data.years)) res.data.years.forEach(y => hY.innerHTML += `<option value="${esc(y)}">${esc(y)}</option>`);
                 if(hM) res.data.months.forEach(m => hM.innerHTML += `<option value="${esc(m)}">${esc(m)}</option>`);
-                if(hA) res.data.accounts.forEach(a => hA.innerHTML += `<option value="${a}">${a}</option>`);
+                if(hA) res.data.accounts.forEach(a => hA.innerHTML += `<option value="${esc(a)}">${esc(a)}</option>`);
                 if(hD) {
                     const reported = new Set(res.data.devices);
                     let opts = '<option value="Todos">Todas</option>';
@@ -927,7 +927,7 @@ function renderDashboard(container) {
                 }
                 if(hMet) {
                     const methods = res.data.methodologies || [];
-                    hMet.innerHTML = '<option value="Todos" selected>Todas</option>' + methods.map(h => `<option value="${h}">${h}</option>`).join('');
+                    hMet.innerHTML = '<option value="Todos" selected>Todas</option>' + methods.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
                     initTomSelect('histFilterMethod', '');
                     if (window.tsInstances['histFilterMethod']) {
                         window.tsInstances['histFilterMethod'].addItem('Todos', true);
@@ -997,6 +997,7 @@ function renderDashboard(container) {
         
         return api.getDashboardStats(params).then(async res => {
             if (!active() || request !== statsRequest) return;
+            if (!res || res.status === 'stale') return;
             if (res.status === 'success') {
                 try {
                     const sCount = document.getElementById('stat_count'); if(sCount) sCount.innerText = (res.currentWeekData && res.currentWeekData.count !== undefined) ? res.currentWeekData.count : (res.count || 0);
@@ -1203,7 +1204,7 @@ function renderDashboard(container) {
                         el.innerHTML = `<option value="Todos" ${isTodosSel ? 'selected' : ''}>${s.label}</option>` + 
                             s.data.map(v => {
                                 const isSel = Array.isArray(currentVal) ? currentVal.includes(v.toString()) : v.toString() === currentVal;
-                                return `<option value="${v}" ${isSel ? 'selected' : ''}>${v}</option>`;
+                                return `<option value="${esc(v)}" ${isSel ? 'selected' : ''}>${esc(v)}</option>`;
                             }).join('');
                         initTomSelect('histFilterMethod', '');
                         if (window.tsInstances['histFilterMethod'] && isTodosSel) {
@@ -1318,6 +1319,7 @@ function renderDashboard(container) {
 
         return api.getReportsHistory(historyParams).then(res => {
             if (!active() || request !== historyRequest) return;
+            if (!res || res.status === 'stale') return;
             if (!res || res.status !== 'success') {
                 throw new Error((res && res.message) || 'No se pudo cargar el historial.');
             }
@@ -1438,8 +1440,8 @@ function renderDashboard(container) {
         const dMonth = document.getElementById('dashboardMonth');
         const dYear = document.getElementById('dashboardYear');
         const dDevice = document.getElementById('dashboardDevice');
-        const rangeEl = document.getElementById('rangeInputs');
-        const isRangeMode = rangeEl ? rangeEl.style.display !== 'none' : false;
+        const rangeEl = document.getElementById('rangeFiltersContainer');
+        const pdfRangeMode = Boolean(isRangeMode || (rangeEl && rangeEl.style.display !== 'none'));
         const dStart = document.getElementById('dashboardDateStart');
         const dEnd = document.getElementById('dashboardDateEnd');
         const currentUser = getSessionData().user;
@@ -1468,7 +1470,7 @@ function renderDashboard(container) {
 
         let params = { targetUser: target, device: device, methodology: methodology, content: content };
         
-        if (isRangeMode) {
+        if (pdfRangeMode) {
             params.startDate = dStart ? dStart.value : "";
             params.endDate = dEnd ? dEnd.value : "";
         } else {
@@ -1644,8 +1646,8 @@ function renderDashboard(container) {
                     <div style="margin-bottom:12px;"><strong style="color:var(--text-muted); font-size:0.75rem; text-transform:uppercase;">Ubicación:</strong> <span style="font-weight:600;">${esc(report.ciudad)}, ${esc(report.provincia)}</span></div>
                     <hr style="border: 0; border-top: 1px solid var(--border-main); margin: 15px 0;">
                     <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; background:var(--bg-main); padding: 15px; border-radius:12px; margin-bottom:15px; text-align:center;">
-                        <div><span style="display:block; font-size:1.25rem; font-weight:800; color:var(--xiaomi-orange);">${report.sesiones}</span><span style="font-size:0.6rem; text-transform:uppercase; color:var(--text-muted);">Sesiones</span></div>
-                        <div><span style="display:block; font-size:1.25rem; font-weight:800; color:var(--xiaomi-orange);">${report.alumnos}</span><span style="font-size:0.6rem; text-transform:uppercase; color:var(--text-muted);">Alumnos</span></div>
+                        <div><span style="display:block; font-size:1.25rem; font-weight:800; color:var(--xiaomi-orange);">${esc(report.sesiones)}</span><span style="font-size:0.6rem; text-transform:uppercase; color:var(--text-muted);">Sesiones</span></div>
+                        <div><span style="display:block; font-size:1.25rem; font-weight:800; color:var(--xiaomi-orange);">${esc(report.alumnos)}</span><span style="font-size:0.6rem; text-transform:uppercase; color:var(--text-muted);">Alumnos</span></div>
                         <div><span style="display:block; font-size:1.25rem; font-weight:800; color:var(--xiaomi-orange);">${pD(report.duracion).toFixed(1)}h</span><span style="font-size:0.6rem; text-transform:uppercase; color:var(--text-muted);">Duración</span></div>
                     </div>
                     <hr style="border: 0; border-top: 1px solid var(--border-main); margin: 15px 0;">
@@ -1766,7 +1768,7 @@ function renderDashboard(container) {
         loadHistory();
     } catch(e) {
         console.error("Dashboard Render Error:", e);
-        container.innerHTML = `<div class="glass-card" style="padding:40px; text-align:center;"><h3>Error al cargar el Dashboard</h3><p>${e.message}</p></div>`;
+        container.innerHTML = `<div class="glass-card" style="padding:40px; text-align:center;"><h3>Error al cargar el Dashboard</h3><p>${esc(e.message)}</p></div>`;
     }
 }
 

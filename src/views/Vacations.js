@@ -4,9 +4,12 @@ window.adminAction = {
         const btn = button; if (!btn) return; btn.disabled = true; btn.innerText = '...';
         try {
             const res = await sendPost('updateRequest', { id, status });
-            if(res.status === 'success') { if(window.refreshVacationsData) window.refreshVacationsData(); }
-            else showToast('Error', 'No se pudo actualizar', '#vacations');
-        } catch(e) { console.error(e); }
+            if(res && res.status === 'success') { if(window.refreshVacationsData) window.refreshVacationsData(); }
+            else showToast('Error', (res && res.message) || 'No se pudo actualizar', '#vacations');
+        } catch(e) {
+            console.error(e);
+            showToast('Error de conexión', e.message || 'No se pudo actualizar la solicitud.', '#vacations');
+        }
         btn.disabled = false; btn.innerText = status === 'Aprobado' ? 'Ok' : 'No';
     },
     modifyExtra: async (user, delta) => {
@@ -15,9 +18,18 @@ window.adminAction = {
         if (current <= 0 && delta < 0) return;
         el.innerText = current + delta; // Optimistic
         try {
-            await sendPost('modifyExtra', { user: user, delta: delta });
-            if(window.refreshVacationsData) window.refreshVacationsData();
-        } catch(e) { console.error(e); el.innerText = current; }
+            const res = await sendPost('modifyExtra', { user: user, delta: delta });
+            if (res && res.status === 'success') {
+                if (window.refreshVacationsData) window.refreshVacationsData();
+            } else {
+                el.innerText = current;
+                showToast('Error', (res && res.message) || 'No se pudo actualizar el saldo extra.', '#vacations');
+            }
+        } catch(e) {
+            console.error(e);
+            el.innerText = current;
+            showToast('Error de conexión', e.message || 'No se pudo actualizar el saldo extra.', '#vacations');
+        }
     },
     modifyBase: async (user, delta) => {
         const el = document.getElementById(`base-${user}`); if (!el) return;
@@ -25,22 +37,39 @@ window.adminAction = {
         if (current <= 0 && delta < 0) return;
         el.innerText = current + delta; // Optimistic
         try {
-            await sendPost('modifyBase', { user: user, delta: delta });
-            if(window.refreshVacationsData) window.refreshVacationsData();
-        } catch(e) { console.error(e); el.innerText = current; }
+            const res = await sendPost('modifyBase', { user: user, delta: delta });
+            if (res && res.status === 'success') {
+                if (window.refreshVacationsData) window.refreshVacationsData();
+            } else {
+                el.innerText = current;
+                showToast('Error', (res && res.message) || 'No se pudo actualizar el saldo base.', '#vacations');
+            }
+        } catch(e) {
+            console.error(e);
+            el.innerText = current;
+            showToast('Error de conexión', e.message || 'No se pudo actualizar el saldo base.', '#vacations');
+        }
     },
-    processSelection: async (opAction, user, dates) => {
+    processSelection: async (opAction, user, dates, button) => {
         if (!dates || dates.length === 0) return;
-        const btn = event.target; btn.disabled = true;
-        const oldText = btn.innerText; btn.innerText = '...';
+        const btn = button || null;
+        const oldHtml = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerText = '...'; }
         try {
             const res = await sendPost('adminProcessSelection', { opAction, user, dates });
-            if (res.status === 'success') {
+            if (res && res.status === 'success') {
                 showToast("✅ ¡Hecho!", "Calendario actualizado", "#vacations");
                 if(window.refreshVacationsData) window.refreshVacationsData();
-            } else { showToast("Error", res.message, "#vacations"); }
-        } catch(e) { console.error(e); }
-        btn.disabled = false; btn.innerText = oldText;
+            } else { showToast("Error", (res && res.message) || "No se pudo actualizar el calendario.", "#vacations"); }
+        } catch(e) {
+            console.error(e);
+            showToast("Error de conexión", e.message || "No se pudo procesar la selección.", "#vacations");
+        }
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
     }
 };
 
@@ -71,7 +100,7 @@ function renderVacations(container) {
         `;
         Object.entries(otherUsersColors).forEach(([user, color]) => {
             const position = userPositionMap[user.toLowerCase()] || user;
-            legendHTML += `<div class="legend-item" title="Vacaciones aprobadas de ${user}"><div class="legend-box" style="background:${color.bg}; border:1px solid ${color.border};"></div> ${position}</div>`;
+            legendHTML += `<div class="legend-item" title="Vacaciones aprobadas de ${esc(user)}"><div class="legend-box" style="background:${color.bg}; border:1px solid ${color.border};"></div> ${esc(position)}</div>`;
         });
         legendEl.innerHTML = legendHTML;
     }
@@ -281,6 +310,7 @@ function renderVacations(container) {
                 isAdmin ? api.getAdminData() : Promise.resolve({ status: 'skip' })
             ]);
 
+            if (uRes?.status === 'stale' || aRes?.status === 'stale') return;
             if (uRes && uRes.status === 'success') {
                 holidayDates = uRes.festivos || [];
             }
@@ -394,7 +424,7 @@ function renderVacations(container) {
             }
         } catch (e) { 
             console.error("Shielding error in loadData:", e); 
-            showToast("Error de carga", "No se pudo sincronizar con el servidor. Reintentando...", "danger");
+            showToast("Error de carga", "No se pudo sincronizar con el servidor. Reintentando...");
         }
     }
 
@@ -656,9 +686,9 @@ function renderVacations(container) {
                 }
             }
             
-            btnVac.onclick = () => window.adminAction.processSelection('add_vacation', targetUser, selectedDates);
-            btnExt.onclick = () => window.adminAction.processSelection('add_extra', targetUser, selectedDates);
-            btnDel.onclick = () => window.adminAction.processSelection('remove', targetUser, allPossibleDates);
+            btnVac.onclick = () => window.adminAction.processSelection('add_vacation', targetUser, selectedDates, btnVac);
+            btnExt.onclick = () => window.adminAction.processSelection('add_extra', targetUser, selectedDates, btnExt);
+            btnDel.onclick = () => window.adminAction.processSelection('remove', targetUser, allPossibleDates, btnDel);
             
         } else {
             const count = selectedDates.length;

@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbxjyOXWjU5W2MvCMuD8htdKOapwiBwM6aOiPAOQSQDLFb-41EVDdpWH0DyJqBi0X9W2Wg/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbzLZWN8MTlxwq7tp2cUWevF3p_OA0LrPEz4hc33skv1JVP40NxCEBJa6Had8OEvEswGqg/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -39,76 +39,83 @@ function setOfflineCacheEntry(action, params, data) {
     }
 }
 
+function _parseJsonSafe(text) {
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        throw new Error("El servidor devolvió una respuesta no válida. Reintenta en unos segundos.");
+    }
+}
+
 /**
- * Motor de comunicación GET (V6.9) - MODO JSONP (Anti-Bloqueos CORS)
- * Esto evita que el móvil bloquee las redirecciones de Google Apps Script.
+ * Motor de comunicación de lecturas (POST JSON sin token en URL)
  */
-function sendGet(action, params = {}, useCache = false) {
+function sendGet(action, params = {}, useCache = false, _retried = false) {
     useCache = CACHEABLE_ACTIONS.has(action) && !params.refresh;
     const session = getSessionData();
     const epoch = _cacheEpoch;
-    const current = () => epoch === _cacheEpoch && session?.token === getSessionData()?.token;
-    const authParams = session?.token ? { ...params, token: session.token } : params;
-    const cacheKey = action + JSON.stringify(authParams);
+    const sessionMatches = () => session?.token === getSessionData()?.token;
+    const authKeyParams = session?.token && action !== "getLoginUsers" ? { ...params, token: session.token } : params;
+    const cacheKey = action + JSON.stringify(authKeyParams);
     const cachedEntry = _metadataCache.get(cacheKey);
     if (useCache && cachedEntry && Date.now() - cachedEntry.savedAt < CACHE_TTL) return Promise.resolve(cachedEntry.data);
-    if (_inflight.has(cacheKey)) return _inflight.get(cacheKey);
+    if (!_retried && !params.refresh && _inflight.has(cacheKey)) return _inflight.get(cacheKey);
 
-    const promise = new Promise((resolve, reject) => {
-        const callbackName = 'jsonp_' + (window.crypto?.randomUUID?.().replace(/-/g, '') || `${Date.now()}_${Math.round(1000000 * Math.random())}`);
-        const script = document.createElement('script');
-        
-        const timeoutMs = (action === 'getWeekly' || action === 'getDashboardStats') ? 90000 : 30000;
-        const timeout = setTimeout(() => {
-            cleanup();
-            if (!current()) { resolve({status: 'stale'}); return; }
-            const cached = getOfflineCacheEntry(action, params);
-            if (cached && (action !== 'getWeekly' || (cached.schedule && Object.keys(cached.schedule).length > 0))) {
-                resolve({ ...cached, offline: true });
-            } else {
-                reject(new Error("Timeout: El servidor de Google ha tardado en responder. Pulsa Reintentar."));
-            }
-        }, timeoutMs); 
+    const isSlowRead = action === 'getWeekly' || action === 'getDashboardStats';
+    const timeoutMs = isSlowRead ? 90000 : 30000;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
-        function cleanup() {
-            clearTimeout(timeout);
-            if (script.parentNode) script.parentNode.removeChild(script);
-            delete window[callbackName];
+    const payload = JSON.stringify({
+        action,
+        ...params,
+        ...(session?.token && action !== "getLoginUsers" ? { token: session.token } : {})
+    });
+
+    const promise = fetch(API_URL, {
+        method: 'POST',
+        body: payload,
+        signal: controller.signal,
+        headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
         }
-
-        window[callbackName] = function(data) {
-            cleanup();
-            if (!current()) { resolve({status: 'stale'}); return; }
-            if (handleAuthFailure(data)) {
-                reject(new Error(data.message || "Tu sesión ha caducado."));
-                return;
-            }
-            setOfflineCacheEntry(action, params, data);
-            if (useCache && data.status === 'success') _metadataCache.set(cacheKey, {data, savedAt: Date.now()});
-            resolve(data);
-        };
-
-        const queryParams = { action, ...authParams, callback: callbackName };
-        if (!useCache) queryParams._t = Date.now(); // Evitar caché del navegador
-        
-        const query = new URLSearchParams(queryParams).toString();
-        script.src = `${API_URL}?${query}`;
-        script.onerror = () => { 
-            cleanup(); 
-            if (!current()) { resolve({status: 'stale'}); return; }
+    }).then(async res => {
+        if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
+        const data = _parseJsonSafe(await res.text());
+        if (!sessionMatches()) return { status: 'stale' };
+        if (handleAuthFailure(data)) {
+            throw new Error(data.message || "Tu sesión ha caducado.");
+        }
+        if (epoch !== _cacheEpoch) {
+            if (_inflight.get(cacheKey) === promise) _inflight.delete(cacheKey);
+            if (!_retried) return sendGet(action, params, false, true);
+            return { status: 'stale' };
+        }
+        setOfflineCacheEntry(action, params, data);
+        if (useCache && data.status === 'success') _metadataCache.set(cacheKey, { data, savedAt: Date.now() });
+        return data;
+    }).catch(e => {
+        if (!sessionMatches()) return { status: 'stale' };
+        if (epoch !== _cacheEpoch && !_retried) {
+            if (_inflight.get(cacheKey) === promise) _inflight.delete(cacheKey);
+            return sendGet(action, params, false, true);
+        }
+        if (e.name === 'AbortError' || e instanceof TypeError) {
             const cached = getOfflineCacheEntry(action, params);
             if (cached && (action !== 'getWeekly' || (cached.schedule && Object.keys(cached.schedule).length > 0))) {
-                resolve({ ...cached, offline: true });
-            } else {
-                reject(new Error("Error de red o bloqueo de seguridad (CORS/VPN)."));
+                return { ...cached, offline: true };
             }
-        };
-        
-        document.body.appendChild(script);
+            if (e.name === 'AbortError') {
+                throw new Error("Timeout: El servidor de Google ha tardado en responder. Pulsa Reintentar.");
+            }
+            throw new Error("Error de red o conexión bloqueada al consultar datos.");
+        }
+        throw e;
     }).finally(() => {
+        clearTimeout(timeout);
         if (_inflight.get(cacheKey) === promise) _inflight.delete(cacheKey);
     });
-    _inflight.set(cacheKey, promise);
+    if (!_retried && epoch === _cacheEpoch) _inflight.set(cacheKey, promise);
     return promise;
 }
 
@@ -134,7 +141,7 @@ async function sendPost(action, data = {}) {
         });
         
         if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
-        const result = await res.json();
+        const result = _parseJsonSafe(await res.text());
         if (action !== 'login' && session?.token !== getSessionData()?.token) return {status: 'stale'};
         if (handleAuthFailure(result)) throw new Error(result.message || "Tu sesión ha caducado.");
         
@@ -190,7 +197,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "53.9"
+    VERSION: "54.0"
 };
 
 const api = {
@@ -209,7 +216,7 @@ const api = {
     getMessages: (params) => sendGet("getMessages", params),
     getWeekly: (params) => sendGet("getWeekly", params),
     
-    saveReport: (data, photos) => sendPost("saveReport", { data, photos }),
+    saveReport: (data, photos, requestId) => sendPost("saveReport", { data, photos, requestId }),
     updateReport: (req) => sendPost("updateReport", req),
     requestVacation: (req) => sendPost("requestVacation", req),
     updateRequest: (id, status) => sendPost("updateRequest", { id, status }),

@@ -121,7 +121,7 @@ function renderMaterials(container) {
                         return `
                         <button type="button" role="tab" aria-selected="${c.id === activeCatId ? 'true' : 'false'}" class="mat-tab-btn ${c.id === activeCatId ? 'active' : ''}" data-id="${esc(c.id)}">
                             ${hasNew ? '<span class="badge-new">Nuevo</span>' : ''}
-                            <i data-lucide="${c.icon}"></i>
+                            <i data-lucide="${esc(c.icon)}"></i>
                             <span>${esc(c.title)}</span>
                         </button>
                         `;
@@ -205,6 +205,7 @@ function renderMaterials(container) {
     updateView();
     api.getMaterials().then(res => {
         if (!container.isConnected || window.location.hash !== '#materials' || window.materialsGeneration !== generation) return;
+        if (!res || res.status === 'stale') return;
         isLoading = false;
         if (res.status === 'success' && Array.isArray(res.data) && res.data.length) {
             categories = res.data;

@@ -2,13 +2,8 @@ function renderReport(container, editData = null) {
     const session = getSessionData();
     const currentUser = session ? session.user : '';
     const role = session ? session.role : '';
+    const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
     let isLoadingEdit = !!editData;
-    if (editData) {
-        editData = Object.fromEntries(Object.entries(editData).map(([key, value]) => [
-            key,
-            typeof value === 'string' && window.escapeHTML ? window.escapeHTML(value) : value
-        ]));
-    }
 
     const distribuidores = {
         "MediaMarkt": [
@@ -174,7 +169,7 @@ function renderReport(container, editData = null) {
                 <div class="form-group">
                     <label class="form-label sr-only" for="trainer">Seleccionar trainer</label>
                     <select id="trainer" name="trainer" class="form-control">
-                        <option value="${currentUser}">${currentUser}</option>
+                        <option value="${esc(currentUser)}">${esc(currentUser)}</option>
                     </select>
                 </div>
             </div>
@@ -182,7 +177,7 @@ function renderReport(container, editData = null) {
             <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem;">
                 <div class="form-group">
                     <label class="form-label" for="fecha">Fecha de formación</label>
-                    <input type="date" id="fecha" name="fecha" class="form-control" required value="${editData ? editData.fecha : ''}">
+                    <input type="date" id="fecha" name="fecha" class="form-control" required value="${editData ? esc(editData.fecha) : ''}">
                 </div>
 
                 <div class="form-group">
@@ -329,19 +324,19 @@ function renderReport(container, editData = null) {
             <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 1.5rem; margin-top: 1.5rem;">
                 <div class="form-group" id="wrapperSesiones">
                     <label class="form-label" for="sesiones">Nº Sesiones</label>
-                    <input type="number" id="sesiones" name="sesiones" class="form-control" min="0" required value="${editData ? editData.sesiones : ''}" placeholder="0">
+                    <input type="number" id="sesiones" name="sesiones" class="form-control" min="0" required value="${editData ? esc(editData.sesiones) : ''}" placeholder="0">
                 </div>
                 <div class="form-group" id="wrapperAlumnos">
                     <label class="form-label" for="alumnos">Nº Personas</label>
-                    <input type="number" id="alumnos" name="alumnos" class="form-control" min="0" required value="${editData ? editData.alumnos : ''}" placeholder="0">
+                    <input type="number" id="alumnos" name="alumnos" class="form-control" min="0" required value="${editData ? esc(editData.alumnos) : ''}" placeholder="0">
                 </div>
                 <div class="form-group" id="wrapperTiendas">
                     <label class="form-label" for="tiendas">Nº de Tiendas</label>
-                    <input type="number" id="tiendas" name="tiendas" class="form-control" min="0" required value="${editData ? editData.tiendas : ''}" placeholder="0">
+                    <input type="number" id="tiendas" name="tiendas" class="form-control" min="0" required value="${editData ? esc(editData.tiendas) : ''}" placeholder="0">
                 </div>
                 <div class="form-group" id="wrapperHoras">
                     <label class="form-label" for="duracion">Duración (Horas)</label>
-                    <input type="number" id="duracion" name="duracion" class="form-control" step="0.25" min="0" required value="${editData ? editData.duracion : ''}" placeholder="0.00">
+                    <input type="number" id="duracion" name="duracion" class="form-control" step="0.25" min="0" required value="${editData ? esc(editData.duracion) : ''}" placeholder="0.00">
                 </div>
             </div>
 
@@ -355,7 +350,7 @@ function renderReport(container, editData = null) {
 
             <div class="form-group" style="margin-top: 1.5rem;">
                 <label class="form-label" for="comentarios">Comentarios / Observaciones</label>
-                <textarea id="comentarios" name="comentarios" class="form-control" style="min-height: 100px; resize: vertical;" placeholder="Cualquier detalle relevante...">${editData ? editData.comentarios : ''}</textarea>
+                <textarea id="comentarios" name="comentarios" class="form-control" style="min-height: 100px; resize: vertical;" placeholder="Cualquier detalle relevante...">${editData ? esc(editData.comentarios) : ''}</textarea>
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
@@ -405,8 +400,70 @@ function renderReport(container, editData = null) {
         });
     }
 
+    const createSelect = (selector, config = {}) => {
+        if (typeof TomSelect !== 'undefined') {
+            return new TomSelect(selector, config);
+        }
+        const el = typeof selector === 'string' ? document.querySelector(selector) : selector;
+        if (!el) return null;
+        const listeners = {};
+        const onNativeChange = () => {
+            const val = wrapper.getValue();
+            if (typeof config.onChange === 'function') config.onChange(val);
+            (listeners.change || []).forEach(fn => fn(val));
+        };
+        el.addEventListener('change', onNativeChange);
+        const wrapper = {
+            on(evt, fn) {
+                if (!listeners[evt]) listeners[evt] = [];
+                listeners[evt].push(fn);
+            },
+            addOption(opt) {
+                if (!opt) return;
+                const val = String(opt.value ?? '');
+                const exists = Array.from(el.options).some(o => o.value === val);
+                if (!exists) {
+                    const o = document.createElement('option');
+                    o.value = val;
+                    o.textContent = opt.text ?? val;
+                    el.appendChild(o);
+                }
+            },
+            setValue(val, silent = false) {
+                if (el.multiple) {
+                    const vals = (Array.isArray(val) ? val : [val]).map(v => String(v ?? '').trim()).filter(Boolean);
+                    vals.forEach(v => { if (config.create) wrapper.addOption({ value: v, text: v }); });
+                    Array.from(el.options).forEach(o => { o.selected = vals.includes(o.value); });
+                } else {
+                    const str = String(val ?? '');
+                    if (str && config.create) wrapper.addOption({ value: str, text: str });
+                    el.value = str;
+                }
+                if (!silent) onNativeChange();
+            },
+            getValue() {
+                if (el.multiple) return Array.from(el.selectedOptions || []).map(o => o.value);
+                return el.value;
+            },
+            clear() {
+                if (el.multiple) Array.from(el.options).forEach(o => { o.selected = false; });
+                else el.value = '';
+            },
+            disable() { el.disabled = true; },
+            enable() { el.disabled = false; },
+            destroy() {
+                el.removeEventListener('change', onNativeChange);
+                if (el.tomselect === wrapper) el.tomselect = null;
+            },
+            setTextboxValue() {},
+            refreshOptions() {}
+        };
+        el.tomselect = wrapper;
+        return wrapper;
+    };
+
     let tsTienda = null;
-    const tsCue = new TomSelect("#cuenta", { 
+    const tsCue = createSelect("#cuenta", { 
         placeholder: "Busca cuenta...",
         sortField: { field: "text", direction: "asc" },
         maxOptions: null
@@ -434,7 +491,7 @@ function renderReport(container, editData = null) {
                 ds.appendChild(opt);
             });
             
-            tsTienda = new TomSelect("#distribuidor", {
+            tsTienda = createSelect("#distribuidor", {
                 create: true,
                 placeholder: "Escribe para buscar o añadir...",
                 sortField: { field: "text", direction: "asc" },
@@ -456,11 +513,11 @@ function renderReport(container, editData = null) {
 
     tsCue.on('change', (val) => updateTiendas(val));
 
-    const tsCiudad = new TomSelect("#ciudad", { 
+    const tsCiudad = createSelect("#ciudad", { 
         create: true, 
         placeholder: "Escribe..."
     });
-    const tsM = new TomSelect("#dispositivos", { 
+    const tsM = createSelect("#dispositivos", { 
         plugins: ['remove_button'], 
         create: true, 
         placeholder: "Móviles...",
@@ -470,7 +527,7 @@ function renderReport(container, editData = null) {
         }
     });
     dispositivosMobiles.forEach(d => tsM.addOption({value:d, text:d}));
-    const tsNM = new TomSelect("#dispositivos_no_movil", { 
+    const tsNM = createSelect("#dispositivos_no_movil", { 
         plugins: ['remove_button'], 
         create: true, 
         placeholder: "Ecosistema...",
@@ -700,6 +757,7 @@ function renderReport(container, editData = null) {
         }
         
         processingPhotos = true;
+        currentSubmitRequestId = null;
         photoInput.disabled = true;
         photoTrigger?.setAttribute('aria-busy', 'true');
         if(photoTrigger) photoTrigger.innerHTML = '<div class="loader" style="width:20px;height:20px;border-width:2px;border-color:var(--xiaomi-orange) transparent transparent;"></div>';
@@ -758,8 +816,14 @@ function renderReport(container, editData = null) {
             div.className = 'photo-thumb-v9 fade-in';
             const idMatch = p.match(/id=([^&]+)/) || p.match(/\/d\/([^/]+)/);
             const fileId = idMatch ? idMatch[1] : '';
-            const thumb = fileId ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w300` : p;
-            div.style.cssText = `width: 100px; height: 100px; border-radius: var(--border-radius-md); background: url(${thumb}) center/cover; position: relative; border: 2px solid #3b82f6; cursor:pointer; overflow: hidden;`;
+            const rawThumb = fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w300` : p;
+            const thumb = window.safeExternalUrl ? window.safeExternalUrl(rawThumb) : rawThumb;
+            div.style.cssText = 'width: 100px; height: 100px; border-radius: var(--border-radius-md); position: relative; border: 2px solid #3b82f6; cursor:pointer; overflow: hidden;';
+            if (thumb) {
+                div.style.backgroundImage = `url("${thumb.replace(/"/g, '\\"')}")`;
+                div.style.backgroundPosition = 'center';
+                div.style.backgroundSize = 'cover';
+            }
             div.title = "Foto guardada en Drive · Clic para abrir";
             div.onclick = () => {
                 const safeUrl = window.safeExternalUrl ? window.safeExternalUrl(p) : '';
@@ -772,7 +836,7 @@ function renderReport(container, editData = null) {
                 <button type="button" aria-label="Eliminar foto" style="position: absolute; top: 4px; right: 4px; background: rgba(239, 68, 68, 0.9); color: white; border: none; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: bold; z-index:10; box-shadow: 0 1px 3px rgba(0,0,0,0.4);">×</button>
                 <div style="position: absolute; bottom: 3px; left: 3px; right: 3px; background: rgba(59, 130, 246, 0.92); color: white; font-size: 0.6rem; font-weight: 700; border-radius: 4px; padding: 2px 4px; text-align: center; display: flex; align-items: center; justify-content: center; gap: 3px; pointer-events: none; box-shadow: 0 1px 2px rgba(0,0,0,0.3);"><i data-lucide="cloud" style="width: 10px; height: 10px;"></i> Guardada</div>
             `;
-            div.querySelector('button').onclick = (e) => { e.stopPropagation(); existingPhotos.splice(idx, 1); renderPhotos(); };
+            div.querySelector('button').onclick = (e) => { e.stopPropagation(); currentSubmitRequestId = null; existingPhotos.splice(idx, 1); renderPhotos(); };
             photoContainer.insertBefore(div, photoTrigger);
         });
 
@@ -786,7 +850,7 @@ function renderReport(container, editData = null) {
                 <button type="button" aria-label="Eliminar foto" style="position: absolute; top: 4px; right: 4px; background: rgba(239, 68, 68, 0.9); color: white; border: none; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: bold; z-index:10; box-shadow: 0 1px 3px rgba(0,0,0,0.4);">×</button>
                 <div style="position: absolute; bottom: 3px; left: 3px; right: 3px; background: rgba(16, 185, 129, 0.95); color: white; font-size: 0.6rem; font-weight: 700; border-radius: 4px; padding: 2px 4px; text-align: center; display: flex; align-items: center; justify-content: center; gap: 3px; pointer-events: none; box-shadow: 0 1px 2px rgba(0,0,0,0.3);"><i data-lucide="check" style="width: 10px; height: 10px;"></i> Lista</div>
             `;
-            div.querySelector('button').onclick = (e) => { e.stopPropagation(); photosArray.splice(idx, 1); renderPhotos(); };
+            div.querySelector('button').onclick = (e) => { e.stopPropagation(); currentSubmitRequestId = null; photosArray.splice(idx, 1); renderPhotos(); };
             photoContainer.insertBefore(div, photoTrigger);
         });
         
@@ -799,6 +863,8 @@ function renderReport(container, editData = null) {
     const draftStatus = document.getElementById('reportDraftStatus');
     let draftTimer = null;
     let reportDirty = false;
+    const createRequestId = () => window.crypto?.randomUUID?.() || `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    let currentSubmitRequestId = null;
 
     const setDraftStatus = text => {
         if (draftStatus) draftStatus.querySelector('span').textContent = text;
@@ -824,6 +890,7 @@ function renderReport(container, editData = null) {
     };
     const scheduleDraft = () => {
         reportDirty = true;
+        currentSubmitRequestId = null;
         if (editData) return;
         setDraftStatus('Guardando borrador…');
         clearTimeout(draftTimer);
@@ -896,12 +963,14 @@ function renderReport(container, editData = null) {
             mimeType: photoObj.mimeType || 'image/jpeg'
         }));
 
+        if (!currentSubmitRequestId) currentSubmitRequestId = createRequestId();
         try {
             const res = editData && editData.mode === 'edit'
-                ? await api.updateReport({ data: data, id: editData.id, rowIdx: editData.rowIdx, photos: formattedPhotos })
-                : await api.saveReport(data, formattedPhotos);
+                ? await api.updateReport({ data: data, id: editData.id, rowIdx: editData.rowIdx, photos: formattedPhotos, requestId: currentSubmitRequestId })
+                : await api.saveReport(data, formattedPhotos, currentSubmitRequestId);
 
             if(res.status === 'success') {
+                currentSubmitRequestId = null;
                 reportDirty = false;
                 localStorage.removeItem(draftKey);
                 window.removeEventListener('beforeunload', window._reportBeforeUnload);

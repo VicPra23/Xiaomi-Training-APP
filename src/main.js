@@ -68,22 +68,22 @@ window.loadStyleOnce = href => {
 };
 
 const routeViews = {
-    '#dashboard': { src: 'src/views/Dashboard.js?v=53.9', global: 'renderDashboard', needsTomSelect: true },
-    '#report': { src: 'src/views/ReportForm.js?v=53.9', global: 'renderReport', needsTomSelect: true },
-    '#vacations': { src: 'src/views/Vacations.js?v=53.9', global: 'renderVacations' },
-    '#materials': { src: 'src/views/Materials.js?v=53.9', global: 'renderMaterials' },
-    '#mensajes': { src: 'src/views/Messages.js?v=53.9', global: 'renderMessages' }
+    '#dashboard': { src: 'src/views/Dashboard.js?v=54.0', global: 'renderDashboard', needsTomSelect: true },
+    '#report': { src: 'src/views/ReportForm.js?v=54.0', global: 'renderReport', needsTomSelect: true },
+    '#vacations': { src: 'src/views/Vacations.js?v=54.0', global: 'renderVacations' },
+    '#materials': { src: 'src/views/Materials.js?v=54.0', global: 'renderMaterials' },
+    '#mensajes': { src: 'src/views/Messages.js?v=54.0', global: 'renderMessages' }
 };
 
 async function ensureRouteView(hash) {
     const view = routeViews[hash];
     if (!view || window[view.global]) return;
-    const dependencies = [];
     if (view.needsTomSelect) {
-        dependencies.push(window.loadStyleOnce('https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/css/tom-select.css'));
-        dependencies.push(window.loadScriptOnce('https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/js/tom-select.complete.min.js', 'TomSelect'));
+        await Promise.allSettled([
+            window.loadStyleOnce('https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/css/tom-select.css'),
+            window.loadScriptOnce('https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/js/tom-select.complete.min.js', 'TomSelect')
+        ]);
     }
-    await Promise.all(dependencies);
     await window.loadScriptOnce(view.src, view.global);
 }
 
@@ -104,6 +104,10 @@ function initApp() {
     installConnectivityStatus();
     
     window.addEventListener('hashchange', navigateRouter);
+    document.querySelector('.skip-link')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        mainContent?.focus();
+    });
     document.getElementById('logoutBtn').addEventListener('click', (e) => {
         e.preventDefault();
         api.logout().catch(() => {});
@@ -295,7 +299,9 @@ async function navigateRouter() {
                 else { console.error("renderMaterials not found!"); renderDashboard(app); }
                 break;
             case '#mensajes': renderMessages(app); break;
-            default: renderLogin(app);
+            default:
+                if (user) { window.location.hash = '#dashboard'; return; }
+                renderLogin(app);
         }
     } catch (e) {
         if (sequence !== navigationSequence || window.location.hash !== hash) return;
@@ -308,7 +314,10 @@ async function navigateRouter() {
                 <p>Vuelve al resumen y reintenta la operación. Tus datos guardados no se han modificado.</p>
                 <button type="button" class="btn-primary" id="routeRecovery">Volver al resumen</button>
             </section>`;
-        document.getElementById('routeRecovery')?.addEventListener('click', () => navigate('#dashboard'));
+        document.getElementById('routeRecovery')?.addEventListener('click', () => {
+            if (window.location.hash === '#dashboard') navigateRouter();
+            else navigate('#dashboard');
+        });
     }
     document.title = 'Xiaomi Trainer';
     app.classList.remove('route-entering');

@@ -1,6 +1,12 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 53.9
-Fecha: 27/11/2026
+Versión revisada: 54.0
+Fecha: 01/12/2026
+
+VERSIÓN 54.0
+- Seguridad y transporte (`api.js`, `Code.gs`): migradas todas las lecturas autenticadas de JSONP GET (sin token en URL ni respuesta JS ejecutable) a `fetch` POST JSON; unificado el rol Admin mediante `_isAdminUser(user)` con coincidencia exacta en `CONFIG.ADMINS` (eliminada la regex por subcadena) y parseo seguro de respuestas HTML/no-JSON en el cliente.
+- Concurrencia e idempotencia (`Code.gs`, `ReportForm.js`, `api.js`): movida la subida secuencial de fotos a Drive fuera de `ScriptLock` en `handleSaveReport` y `updateReport` (con pre-verificación de permisos/fila antes de subir), añadido `requestId` idempotente en cliente y servidor (TTL 6 h en caché), asignado `day.version = _matrixVersion(day)` en `_matrixRead` para activar `CALENDAR_CONFLICT` y convertidas las escrituras de `MENSAJES` en `handleMarkAllMessagesRead`, `adminProcessSelection`, `notifyAllUsers` y `runVacationPeriodRollover` a operaciones por lote `setValues`.
+- Integridad y resiliencia (`Code.gs`, `api.js`, `Dashboard.js`, `Materials.js`, `Vacations.js`): `_getValuesCached` propaga fallos de lectura de Sheets como `SHEETS_READ_ERROR` (evitando falsos saldos vacíos o falsos "Credenciales incorrectas" en `getVacationData` / `attemptLogin`); eliminado el escape global de `editData` en `ReportForm.js` (escapando únicamente interpolaciones HTML); gestión limpia de respuestas `stale` en `api.js` (reintento transparente si solo cambió `_cacheEpoch` en la misma sesión) y guardas defensivas en `Dashboard.js`, `Materials.js` y `Vacations.js`.
+- UI, accesibilidad y modo offline (`Dashboard.js`, `ReportForm.js`, `Vacations.js`, `src/main.js`): corregido `exportDashboardToPDF` en modo rango usando `#rangeFiltersContainer` / `isRangeMode`; escapadas las interpolaciones HTML restantes; corregido `processSelection(..., button)` sin `event.target` y `showToast` sin ruta `"danger"` en `Vacations.js`; carga no bloqueante de `TomSelect` con fallback nativo `<select>` en `ReportForm.js`; corregidos `#routeRecovery`, skip-link `#mainContent` y hashes desconocidos cuando hay sesión activa.
 
 VERSIÓN 53.9
 - Filtros de Historial de Actividad (`src/views/Dashboard.js`) equiparados al bloque principal del Dashboard:
