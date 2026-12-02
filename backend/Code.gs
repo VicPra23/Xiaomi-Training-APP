@@ -14,7 +14,7 @@ const CONFIG = {
   MENSAJES_SHEET_NAME: "MENSAJES",
   PLANIFICACION_SHEET_NAME: "PLANIFICACION",
   MATERIALES_SHEET_NAME: "MATERIALES",
-  VERSION: "V54.1",
+  VERSION: "V54.2",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -1202,11 +1202,11 @@ function getDashboardStats(p, session) {
   // 1️⃣ Leer Rango de Fechas
   const startDateStr = (p.startDate || "").toString().trim();
   const endDateStr = (p.endDate || "").toString().trim();
-  let startD = startDateStr ? new Date(startDateStr) : null;
-  let endD = endDateStr ? new Date(endDateStr) : null;
-  if(startD) startD.setHours(0,0,0,0);
-  if(endD) endD.setHours(23,59,59,999);
-  const isRange = Boolean(startD && endD);
+  let startD = startDateStr ? parseDateStable(startDateStr) : null;
+  let endD = endDateStr ? parseDateStable(endDateStr) : null;
+  if (startD) startD.setHours(0, 0, 0, 0);
+  if (endD) endD.setHours(23, 59, 59, 999);
+  const isRange = Boolean(startD || endD);
 
   let selectedWeeks = [];
   if (targetWeeksStr && targetWeeksStr !== "todos" && targetWeeksStr !== "Todos") {
@@ -1240,7 +1240,29 @@ function getDashboardStats(p, session) {
   const isWeekMode = !isRange && selectedMonths.length === 0 && selectedWeeks.length > 0;
   let trendWeekKeys = null;
 
-  if (isWeekMode && targetYearNum) {
+  if (isRange && startD && endD) {
+    const diffDays = (endD.getTime() - startD.getTime()) / 86400000;
+    if (diffDays >= 0 && diffDays <= 180) {
+      const startIso = _reportISO(startD);
+      const cursor = _isoWeekMonday(startIso.year, startIso.week);
+      const endMs = endD.getTime();
+      const isoEntries = [];
+      while (cursor.getTime() <= endMs) {
+        isoEntries.push(_reportISO(cursor));
+        cursor.setDate(cursor.getDate() + 7);
+      }
+      const spansYears = startD.getFullYear() !== endD.getFullYear() || new Set(isoEntries.map(function(e) { return e.year; })).size > 1;
+      isoEntries.forEach(function(entry) {
+        if (!monthlyWS[entry.key]) {
+          monthlyWS[entry.key] = {
+            label: spansYears ? ("Sem " + entry.week + " (" + entry.year + ")") : ("Sem " + entry.week),
+            sesiones: 0,
+            alumnos: 0
+          };
+        }
+      });
+    }
+  } else if (isWeekMode && targetYearNum) {
     trendWeekKeys = new Set();
     const isoEntries = [];
     if (selectedWeeks.length === 1) {
@@ -1264,8 +1286,10 @@ function getDashboardStats(p, session) {
         };
       }
     });
-  } else if (!isRange && selectedMonths.length > 0 && selectedMonths.length <= 3 && targetYearNum) {
-    // Si se seleccionan entre 1 y 3 meses y un año concreto, rellenamos las semanas de esos meses a 0
+  } else if (!isRange && selectedMonths.length > 0 && (selectedWeeks.length > 0 || selectedMonths.length <= 3) && targetYearNum) {
+    // Rellenar con 0 únicamente las semanas del mes/meses que cumplen el filtro de semanas
+    const monthIsoMap = {};
+    const monthIsoEntries = [];
     selectedMonths.forEach(function(mName) {
       const mIdx = mNames.indexOf(mName);
       if (mIdx !== -1) {
@@ -1274,8 +1298,22 @@ function getDashboardStats(p, session) {
         for (let day = 1; day <= lastDay; day++) {
           cursor.setDate(day);
           const iso = _reportISO(cursor);
-          if (!monthlyWS[iso.key]) monthlyWS[iso.key] = { label: "Sem " + iso.week, sesiones: 0, alumnos: 0 };
+          if (selectedWeeks.length > 0 && !selectedWeeks.includes(iso.week)) continue;
+          if (!monthIsoMap[iso.key]) {
+            monthIsoMap[iso.key] = true;
+            monthIsoEntries.push(iso);
+          }
         }
+      }
+    });
+    const spansYears = new Set(monthIsoEntries.map(function(e) { return e.year; })).size > 1;
+    monthIsoEntries.forEach(function(entry) {
+      if (!monthlyWS[entry.key]) {
+        monthlyWS[entry.key] = {
+          label: spansYears ? ("Sem " + entry.week + " (" + entry.year + ")") : ("Sem " + entry.week),
+          sesiones: 0,
+          alumnos: 0
+        };
       }
     });
   }
@@ -1324,7 +1362,7 @@ function getDashboardStats(p, session) {
     let inSelectedWeek = false;
     let inChart = false;
     if (isRange) {
-      if (dO.getTime() < startD.getTime() || dO.getTime() > endD.getTime()) continue;
+      if ((startD && dO.getTime() < startD.getTime()) || (endD && dO.getTime() > endD.getTime())) continue;
       availableWeeks.add(rowWeek);
       inSelectedWeek = true;
       inChart = true;
@@ -1339,7 +1377,7 @@ function getDashboardStats(p, session) {
       if (selectedMonths.length > 0 && !selectedMonths.includes(mNames[rowMonth])) continue;
       availableWeeks.add(rowWeek);
       inSelectedWeek = selectedWeeks.length === 0 || selectedWeeks.includes(rowWeek);
-      inChart = true;
+      inChart = inSelectedWeek;
     }
 
     const rowTrainer = (d[i][colMap.TRAINER]||d[i][1]||"").toString().trim().toLowerCase();
@@ -1365,7 +1403,7 @@ function getDashboardStats(p, session) {
 
     // Acumular para el gráfico de barras semanal (separando por año ISO)
     if (matchesUser && inChart) {
-      const showYear = !targetYearNum && !(isRange && startD.getFullYear() === endD.getFullYear());
+      const showYear = !targetYearNum && !(isRange && startD && endD && startD.getFullYear() === endD.getFullYear());
       const lbl = showYear ? ("Sem " + rowIso.week + " (" + rowIso.year + ")") : ("Sem " + rowIso.week);
       if(!monthlyWS[rowIso.key]) monthlyWS[rowIso.key] = { label: lbl, sesiones:0, alumnos:0 };
       monthlyWS[rowIso.key].sesiones += ses; monthlyWS[rowIso.key].alumnos += alu;

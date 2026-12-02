@@ -1,6 +1,10 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 54.1
+Versión revisada: 54.2
 Fecha: 02/12/2026
+
+VERSIÓN 54.2
+- Tendencia semanal adaptada al filtro activo (`backend/Code.gs`): corregida `getDashboardStats` para que el gráfico "Tendencia semanal" muestre únicamente las semanas que cumplen los filtros activos. Al seleccionar uno o varios meses y una o varias semanas concretas, el gráfico filtra y prerrellena solo esas semanas (sin incluir el resto de semanas del mes); en modo rango de fechas usa `parseDateStable`, soporta rangos de un único extremo (`Desde` o `Hasta`) sin errores y prerrellena las semanas ISO del rango (≤180 días); y mantiene la ventana móvil de 5 semanas al seleccionar 1 semana con Mes = `Todos`.
+- Tooltip de Metodologías (`src/views/Dashboard.js`): corregido el tooltip de barras horizontales (`indexAxis: 'y'`) en `methodsChart` leyendo `context.parsed.x` en lugar de `context.parsed`, evitando el texto `[object Object]h`.
 
 VERSIÓN 54.1
 - Dashboard por semanas ISO completas (`Dashboard.js`, `Code.gs`): al entrar al Dashboard o trabajar con Mes = `Todos`, se muestra la semana ISO actual completa aunque cruce entre dos meses o años (por ejemplo, lunes 30/11 + 01–06/12 en Semana 49), junto con una tendencia semanal móvil de las últimas 5 semanas ISO completas (`Sem 45`..`Sem 49`) sin reiniciarse ni quedar en cero al cambiar de mes.

@@ -1980,8 +1980,9 @@ async function renderCharts(data, isCurrent = () => window.location.hash === '#d
                             label: function(context) {
                                 let label = context.label || '';
                                 if (label) label += ': ';
-                                if (context.parsed !== undefined) {
-                                    label += context.parsed + 'h';
+                                const val = (context.parsed && typeof context.parsed === 'object') ? context.parsed.x : context.parsed;
+                                if (val !== undefined && val !== null) {
+                                    label += val + 'h';
                                 }
                                 return label;
                             }
