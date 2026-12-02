@@ -40,6 +40,11 @@ function renderDashboard(container) {
         };
         const currentNow = new Date();
         const currentYear = currentNow.getFullYear();
+        const currentIsoYear = (() => {
+            const d2 = new Date(Date.UTC(currentNow.getFullYear(), currentNow.getMonth(), currentNow.getDate()));
+            d2.setUTCDate(d2.getUTCDate() + 4 - (d2.getUTCDay() || 7));
+            return d2.getUTCFullYear();
+        })();
         const currentWeek = weekNumberISO(currentNow);
         const allMonthsList = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
         const currentMonthName = allMonthsList[currentNow.getMonth()];
@@ -88,6 +93,7 @@ function renderDashboard(container) {
                     <div class="form-group" style="margin:0; min-width: 80px; flex: 0 1 auto; text-align: center;">
                         <label class="form-label" style="display: block; width: 100%;">Año</label>
                         <select id="dashboardYear" class="form-control" onchange="window.onDashboardYearChange()">
+                            <option value="${currentIsoYear}" selected>${currentIsoYear}</option>
                             <option value="Todos">Todos</option>
                         </select>
                     </div>
@@ -159,7 +165,7 @@ function renderDashboard(container) {
                 <div class="form-group" style="margin:0; min-width: 90px; flex: 0 1 auto; text-align: center;">
                     <label class="form-label" style="display: block; width: 100%;">Año</label>
                     <select id="dashboardYear" class="form-control" onchange="window.onDashboardYearChange()">
-                        <option value="${currentYear}" selected>${currentYear}</option>
+                        <option value="${currentIsoYear}" selected>${currentIsoYear}</option>
                         <option value="Todos">Todos</option>
                     </select>
                 </div>
@@ -167,8 +173,7 @@ function renderDashboard(container) {
                 <div class="form-group" style="margin:0; min-width: 140px; flex: 0 1 auto; text-align: center;">
                     <label class="form-label" style="display: block; width: 100%;">Mes</label>
                     <select id="dashboardMonth" class="form-control" onchange="window.onDashboardMonthChange()">
-                        <option value="${currentMonthName}" selected>${currentMonthName}</option>
-                        <option value="Todos">Todos</option>
+                        <option value="Todos" selected>Todos</option>
                     </select>
                 </div>
                 
@@ -521,10 +526,10 @@ function renderDashboard(container) {
             select.appendChild(opt);
         });
     };
-    // Lógica de Multi-Selección de Meses (Pop-up)
+    // Lógica de Multi-Selección de Meses (Pop-up): arranca en "Todos" para trabajar por semanas ISO completas
     const mMonthCont = document.getElementById('multiMonthContainer');
     const sMonthInput = document.getElementById('dashboardMonth');
-    let selectedMonthsSet = new Set([currentMonthName]); // Arranca en el mes actual
+    let selectedMonthsSet = new Set();
 
     const updateMultiMonthUI = () => {
         if (!mMonthCont) return;
@@ -542,7 +547,7 @@ function renderDashboard(container) {
 
     window.syncWeeksByMonth = (forceCurrentWeek = false) => {
         const monthStr = document.getElementById('dashboardMonth')?.value || "Todos";
-        const year = parseInt(document.getElementById('dashboardYear')?.value) || currentYear;
+        const year = parseInt(document.getElementById('dashboardYear')?.value) || currentIsoYear;
         
         const mNames = allMonthsList;
         const monthWeeks = [];
@@ -562,7 +567,11 @@ function renderDashboard(container) {
             });
         }
 
-        selectedWeeksSet = new Set(monthStr !== "Todos" && monthStr.trim() !== "" ? monthWeeks : weeksList);
+        if (monthStr !== "Todos" && monthStr.trim() !== "") {
+            selectedWeeksSet = new Set(monthWeeks);
+        } else {
+            selectedWeeksSet = new Set(forceCurrentWeek ? [currentWeek] : weeksList);
+        }
         updateMultiWeekUI();
 
         // Soporte para usuario estándar (select simple sin multiselección)
@@ -574,12 +583,8 @@ function renderDashboard(container) {
                 injectWeeks(selW, listToInject);
                 if (forceCurrentWeek && listToInject.includes(currentWeek)) {
                     selW.value = currentWeek;
-                } else if (prevVal && prevVal !== "Todos" && listToInject.includes(Number(prevVal))) {
+                } else if (monthStr === "Todos" && prevVal && prevVal !== "Todos" && listToInject.includes(Number(prevVal))) {
                     selW.value = prevVal;
-                } else if (prevVal === "Todos" && !forceCurrentWeek) {
-                    selW.value = "Todos";
-                } else if (listToInject.includes(currentWeek)) {
-                    selW.value = currentWeek;
                 } else {
                     selW.value = "Todos";
                 }
@@ -613,13 +618,13 @@ function renderDashboard(container) {
     if (!isAdmin) {
         const sYearInput = document.getElementById('dashboardYear');
         if (sYearInput && sYearInput.tagName === 'SELECT') {
-            const recentYears = [currentYear - 1, currentYear, currentYear + 1];
-            sYearInput.innerHTML = '<option value="Todos">Todos</option>' + recentYears.map(y => `<option value="${y}" ${y === currentYear ? 'selected' : ''}>${y}</option>`).join('');
-            sYearInput.value = currentYear.toString();
+            const recentYears = Array.from(new Set([currentYear - 1, currentYear, currentIsoYear, currentYear + 1])).sort((a, b) => a - b);
+            sYearInput.innerHTML = '<option value="Todos">Todos</option>' + recentYears.map(y => `<option value="${y}" ${y === currentIsoYear ? 'selected' : ''}>${y}</option>`).join('');
+            sYearInput.value = currentIsoYear.toString();
         }
         if (sMonthInput && sMonthInput.tagName === 'SELECT') {
-            sMonthInput.innerHTML = '<option value="Todos">Todos</option>' + allMonthsList.map(m => `<option value="${m}" ${m === currentMonthName ? 'selected' : ''}>${m}</option>`).join('');
-            sMonthInput.value = currentMonthName;
+            sMonthInput.innerHTML = '<option value="Todos" selected>Todos</option>' + allMonthsList.map(m => `<option value="${m}">${m}</option>`).join('');
+            sMonthInput.value = "Todos";
         }
         window.syncWeeksByMonth(true);
         const selW = document.getElementById('dashboardWeek');
@@ -832,20 +837,20 @@ function renderDashboard(container) {
                 const dM = document.getElementById('dashboardMethodology');
                 
                 if (res.data.years) {
-                    const prevY = yS ? yS.value : (isAdmin ? "Todos" : currentYear.toString());
+                    const prevY = yS ? yS.value : currentIsoYear.toString();
+                    const yearsSet = new Set([...res.data.years.map(String), String(currentIsoYear)]);
+                    const sortedYears = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
                     if (yS) {
-                        yS.innerHTML = '<option value="Todos">Todos</option>' + res.data.years.map(y => `<option value="${y}" ${y.toString() === prevY.toString() ? 'selected' : ''}>${y}</option>`).join('');
-                        if (prevY && (prevY === "Todos" || res.data.years.map(String).includes(prevY.toString()))) {
+                        yS.innerHTML = '<option value="Todos">Todos</option>' + sortedYears.map(y => `<option value="${esc(y)}" ${y === prevY.toString() ? 'selected' : ''}>${esc(y)}</option>`).join('');
+                        if (prevY && (prevY === "Todos" || sortedYears.includes(prevY.toString()))) {
                             yS.value = prevY;
-                        } else if (!isAdmin) {
-                            yS.value = currentYear.toString();
                         } else {
-                            yS.value = "Todos";
+                            yS.value = currentIsoYear.toString();
                         }
                     }
                 }
                 if (mS && mS.tagName === "SELECT") {
-                    const prevM = mS.value || currentMonthName;
+                    const prevM = mS.value || "Todos";
                     mS.innerHTML = '<option value="Todos">Todos</option>' + (res.data.months || allMonthsList).map(m => `<option value="${esc(m)}" ${m === prevM ? 'selected' : ''}>${esc(m)}</option>`).join('');
                     mS.value = prevM;
                 }
@@ -1081,10 +1086,10 @@ function renderDashboard(container) {
         if (dTarget) dTarget.value = isAdmin ? 'Total' : currentUser;
 
         if (document.getElementById('dashboardYear')) {
-            document.getElementById('dashboardYear').value = isAdmin ? 'Todos' : currentYear.toString();
+            document.getElementById('dashboardYear').value = currentIsoYear.toString();
         }
         if (document.getElementById('dashboardMonth')) {
-            document.getElementById('dashboardMonth').value = currentMonthName;
+            document.getElementById('dashboardMonth').value = 'Todos';
         }
         if (window.tsInstances && window.tsInstances['dashboardDevice']) {
             window.tsInstances['dashboardDevice'].setValue('Todos');
@@ -1105,7 +1110,7 @@ function renderDashboard(container) {
         if(document.getElementById('dashboardDateStart')) document.getElementById('dashboardDateStart').value = '';
         if(document.getElementById('dashboardDateEnd')) document.getElementById('dashboardDateEnd').value = '';
         
-        selectedMonthsSet = new Set([currentMonthName]);
+        selectedMonthsSet = new Set();
         if(window.updateMultiMonthUI) window.updateMultiMonthUI();
         
         if(isRangeMode && btnToggle) btnToggle.click();

@@ -1,6 +1,11 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 54.0
-Fecha: 01/12/2026
+Versión revisada: 54.1
+Fecha: 02/12/2026
+
+VERSIÓN 54.1
+- Dashboard por semanas ISO completas (`Dashboard.js`, `Code.gs`): al entrar al Dashboard o trabajar con Mes = `Todos`, se muestra la semana ISO actual completa aunque cruce entre dos meses o años (por ejemplo, lunes 30/11 + 01–06/12 en Semana 49), junto con una tendencia semanal móvil de las últimas 5 semanas ISO completas (`Sem 45`..`Sem 49`) sin reiniciarse ni quedar en cero al cambiar de mes.
+- Sesgo estricto al filtrar por mes (`Code.gs`, `Dashboard.js`): cuando el usuario selecciona uno o varios meses concretos (p. ej. solo `Diciembre` o `Noviembre`+`Diciembre`), tanto los KPIs como la tendencia semanal sesgan estrictamente los días a los meses elegidos (mostrando todas las semanas de todos los meses seleccionados).
+- `generateCustomPDF` (`Code.gs`): alineado el filtro por semana ISO (y semana anterior entre cambios de año) con la nueva lógica del Dashboard.
 
 VERSIÓN 54.0
 - Seguridad y transporte (`api.js`, `Code.gs`): migradas todas las lecturas autenticadas de JSONP GET (sin token en URL ni respuesta JS ejecutable) a `fetch` POST JSON; unificado el rol Admin mediante `_isAdminUser(user)` con coincidencia exacta en `CONFIG.ADMINS` (eliminada la regex por subcadena) y parseo seguro de respuestas HTML/no-JSON en el cliente.

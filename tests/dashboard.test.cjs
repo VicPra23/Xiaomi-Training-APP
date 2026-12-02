@@ -141,3 +141,8 @@ test('router makes TomSelect non-blocking, supports skip-link and avoids Login o
  assert.ok(mainSrc.includes("if (window.location.hash === '#dashboard') navigateRouter();"));
  assert.ok(mainSrc.includes("if (user) { window.location.hash = '#dashboard'; return; }"));
 });
+test('dashboard defaults to ISO week mode across month boundaries',()=>{
+ assert.ok(source.includes('let selectedMonthsSet = new Set();'));
+ assert.ok(source.includes('currentIsoYear'));
+ assert.ok(source.includes('<option value="Todos" selected>Todos</option>'));
+});

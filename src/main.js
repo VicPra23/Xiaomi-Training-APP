@@ -68,11 +68,11 @@ window.loadStyleOnce = href => {
 };
 
 const routeViews = {
-    '#dashboard': { src: 'src/views/Dashboard.js?v=54.0', global: 'renderDashboard', needsTomSelect: true },
-    '#report': { src: 'src/views/ReportForm.js?v=54.0', global: 'renderReport', needsTomSelect: true },
-    '#vacations': { src: 'src/views/Vacations.js?v=54.0', global: 'renderVacations' },
-    '#materials': { src: 'src/views/Materials.js?v=54.0', global: 'renderMaterials' },
-    '#mensajes': { src: 'src/views/Messages.js?v=54.0', global: 'renderMessages' }
+    '#dashboard': { src: 'src/views/Dashboard.js?v=54.1', global: 'renderDashboard', needsTomSelect: true },
+    '#report': { src: 'src/views/ReportForm.js?v=54.1', global: 'renderReport', needsTomSelect: true },
+    '#vacations': { src: 'src/views/Vacations.js?v=54.1', global: 'renderVacations' },
+    '#materials': { src: 'src/views/Materials.js?v=54.1', global: 'renderMaterials' },
+    '#mensajes': { src: 'src/views/Messages.js?v=54.1', global: 'renderMessages' }
 };
 
 async function ensureRouteView(hash) {
