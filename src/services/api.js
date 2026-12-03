@@ -197,7 +197,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "54.2"
+    VERSION: "54.3"
 };
 
 const api = {

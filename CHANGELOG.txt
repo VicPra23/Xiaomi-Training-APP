@@ -1,6 +1,9 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 54.2
+Versión revisada: 54.3
 Fecha: 02/12/2026
+
+VERSIÓN 54.3
+- Nuevas plataformas en el formulario de reporte (`src/views/ReportForm.js`): añadidas `JCP2CALL Sevilla` y `Foundever Murcia` en `Orange`, e `Ibermática Derio` en `Euskaltel`.
 
 VERSIÓN 54.2
 - Tendencia semanal adaptada al filtro activo (`backend/Code.gs`): corregida `getDashboardStats` para que el gráfico "Tendencia semanal" muestre únicamente las semanas que cumplen los filtros activos. Al seleccionar uno o varios meses y una o varias semanas concretas, el gráfico filtra y prerrellena solo esas semanas (sin incluir el resto de semanas del mes); en modo rango de fechas usa `parseDateStable`, soporta rangos de un único extremo (`Desde` o `Hasta`) sin errores y prerrellena las semanas ISO del rango (≤180 días); y mantiene la ventana móvil de 5 semanas al seleccionar 1 semana con Mes = `Todos`.

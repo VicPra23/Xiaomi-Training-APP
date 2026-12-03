@@ -117,7 +117,7 @@ function renderReport(container, editData = null) {
             "ATAKAM - Valladolid", "KONECTA - Sevilla", "BEMORE - Madrid", "SERVINFORM - Torrejón de Ardoz", 
             "GSS - Badajoz", "KONECTA - Córdoba", "Foundever Sevilla negocios", "Teleperformance Salamanca negocios", 
             "BOSCH Vigo negocios", "COMVERS Sevilla negocios", "FOUNDEVER Sevilla negocios", "JCP2CALL Málaga negocios", 
-            "KONECTA Sevilla negocios", "TNT Lugo negocios"
+            "KONECTA Sevilla negocios", "TNT Lugo negocios", "JCP2CALL Sevilla", "Foundever Murcia"
         ],
         "MásMóvil": [
             "Central", "Stream Cantabria", "Konecta Córdoba Residencial", "Konecta Córdoba Negocios", 
@@ -131,7 +131,7 @@ function renderReport(container, editData = null) {
             "New Concept / vivacom", "Mederos", "TDC SENSITIA", "Despliegue de Oferta Central"
         ],
         "Euskaltel": [
-            "Central", "IBERMATICA Donostia", "LANALDEN Bilbao", "LANALDEN Derio", "XUPERA Barakaldo", "KONECTA A Coruña", 
+            "Central", "IBERMATICA Donostia", "Ibermática Derio", "LANALDEN Bilbao", "LANALDEN Derio", "XUPERA Barakaldo", "KONECTA A Coruña", 
             "GSC A Coruña", "Eulen Gijón", "OSP Oviedo", "V3 Valladolid"
         ],
         "Fnac": [
