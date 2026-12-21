@@ -220,6 +220,7 @@ function renderReport(container, editData = null) {
                 <div class="form-group" id="distWrapper" style="display: none;">
                     <label class="form-label" for="distribuidor">Distribuidor / Tienda / Plataforma</label>
                     <select id="distribuidor" name="distribuidor" class="form-control"></select>
+                    <input type="hidden" id="storeCode" name="storeCode" value="${esc(editData?.storeCode || '')}">
                 </div>
 
                 <div class="form-group" id="wrapperCiudad">
@@ -497,6 +498,21 @@ function renderReport(container, editData = null) {
                 sortField: { field: "text", direction: "asc" },
                 maxOptions: null
             });
+
+            const syncApprovedStoreCode = (storeNameVal) => {
+                const hiddenCode = document.getElementById('storeCode');
+                if (!hiddenCode) return;
+                const engine = window.StoreInsightEngine;
+                const eqList = Array.isArray(window._approvedStoreEquivalences) ? window._approvedStoreEquivalences : [];
+                if (engine && eqList.length > 0 && storeNameVal) {
+                    const resolved = engine.resolveStoreIdentity({ cuenta: val, distribuidor: storeNameVal }, eqList);
+                    hiddenCode.value = resolved.matched ? resolved.storeCode : '';
+                } else {
+                    hiddenCode.value = '';
+                }
+            };
+            if (tsTienda) tsTienda.on('change', syncApprovedStoreCode);
+            ds.addEventListener('change', (ev) => syncApprovedStoreCode(ev.target.value));
 
             if(editData && editData.distribuidor) {
                 const cleanVal = editData.distribuidor.replace(/^\+ /, '');
@@ -946,6 +962,7 @@ function renderReport(container, editData = null) {
         data.existingPhotos = existingPhotos.join('\n');
         data.dispositivos = tsM.getValue().join(', ');
         data.dispositivos_no_movil = tsNM.getValue().join(', ');
+        data.storeCode = (document.getElementById('storeCode')?.value || '').trim().toUpperCase();
         
         if (data.cuenta === "Internal Training") data.distribuidor = "";
 

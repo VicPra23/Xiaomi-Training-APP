@@ -1,4 +1,4 @@
-const CACHE_NAME = 'xiaomi-trainer-v54.3';
+const CACHE_NAME = 'xiaomi-trainer-v55.2';
 
 
 const APP_SHELL = [
@@ -8,6 +8,7 @@ const APP_SHELL = [
   './manifest.json',
   './src/main.js',
   './src/services/api.js',
+  './src/services/storeInsightEngine.js',
   './src/services/photo-worker.js',
   './src/views/Login.js',
   './src/views/Dashboard.js',

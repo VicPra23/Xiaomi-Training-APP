@@ -1,0 +1,41 @@
+storeCode,chain,storeName,region,cluster,isoYear,isoWeek,gama,target,sellOut,daysReported,owner
+DEMO-ECI-01,ECI,ECI Centro Demo Norte,Center,Madrid Centro,2026,49,ALL_MODELS,118,74,7,TM1
+DEMO-ECI-01,ECI,ECI Centro Demo Norte,Center,Madrid Centro,2026,50,ALL_MODELS,120,94,7,TM1
+DEMO-ECI-01,ECI,ECI Centro Demo Norte,Center,Madrid Centro,2026,51,ALL_MODELS,120,84,7,TM1
+DEMO-ECI-01,ECI,ECI Centro Demo Norte,Center,Madrid Centro,2026,50,X18_SERIES,9,2,7,TM1
+DEMO-ECI-01,ECI,ECI Centro Demo Norte,Center,Madrid Centro,2026,51,X18_SERIES,9,2,7,TM1
+DEMO-ECI-02,ECI,ECI Centro Demo Este,Center,Madrid Centro,2026,49,ALL_MODELS,128,91,7,TM1
+DEMO-ECI-02,ECI,ECI Centro Demo Este,Center,Madrid Centro,2026,50,ALL_MODELS,130,88,7,TM1
+DEMO-ECI-02,ECI,ECI Centro Demo Este,Center,Madrid Centro,2026,51,ALL_MODELS,130,124,7,TM1
+DEMO-ECI-02,ECI,ECI Centro Demo Este,Center,Madrid Centro,2026,50,X18_SERIES,10,3,7,TM1
+DEMO-ECI-02,ECI,ECI Centro Demo Este,Center,Madrid Centro,2026,51,X18_SERIES,11,4,7,TM1
+DEMO-MM-01,MM,MM Demo Sur A,Center,Madrid Sur,2026,49,ALL_MODELS,138,136,7,TM1
+DEMO-MM-01,MM,MM Demo Sur A,Center,Madrid Sur,2026,50,ALL_MODELS,140,150,7,TM1
+DEMO-MM-01,MM,MM Demo Sur A,Center,Madrid Sur,2026,51,ALL_MODELS,140,120,7,TM1
+DEMO-MM-01,MM,MM Demo Sur A,Center,Madrid Sur,2026,50,X18_SERIES,6,1,7,TM1
+DEMO-MM-01,MM,MM Demo Sur A,Center,Madrid Sur,2026,51,X18_SERIES,6,0,7,TM1
+DEMO-MM-02,MM,MM Demo Sur B,Center,Madrid Sur,2026,49,ALL_MODELS,140,148,7,TM1
+DEMO-MM-02,MM,MM Demo Sur B,Center,Madrid Sur,2026,50,ALL_MODELS,142,193,7,TM1
+DEMO-MM-02,MM,MM Demo Sur B,Center,Madrid Sur,2026,51,ALL_MODELS,142,163,7,TM1
+DEMO-MM-02,MM,MM Demo Sur B,Center,Madrid Sur,2026,50,X18_SERIES,11,6,7,TM1
+DEMO-MM-02,MM,MM Demo Sur B,Center,Madrid Sur,2026,51,X18_SERIES,11,5,7,TM1
+DEMO-ECI-03,ECI,ECI Demo Periferia,Center,Madrid Sur,2026,49,ALL_MODELS,68,55,7,TM1
+DEMO-ECI-03,ECI,ECI Demo Periferia,Center,Madrid Sur,2026,50,ALL_MODELS,70,46,7,TM1
+DEMO-ECI-03,ECI,ECI Demo Periferia,Center,Madrid Sur,2026,51,ALL_MODELS,70,48,7,TM1
+DEMO-ECI-03,ECI,ECI Demo Periferia,Center,Madrid Sur,2026,50,X18_SERIES,5,0,7,TM1
+DEMO-ECI-03,ECI,ECI Demo Periferia,Center,Madrid Sur,2026,51,X18_SERIES,5,0,7,TM1
+DEMO-MM-03,MM,MM Demo Henares,Center,Corredor Henares,2026,49,ALL_MODELS,135,116,7,TM1
+DEMO-MM-03,MM,MM Demo Henares,Center,Corredor Henares,2026,50,ALL_MODELS,138,105,7,TM1
+DEMO-MM-03,MM,MM Demo Henares,Center,Corredor Henares,2026,51,ALL_MODELS,139,142,7,TM1
+DEMO-MM-03,MM,MM Demo Henares,Center,Corredor Henares,2026,50,X18_SERIES,5,2,7,TM1
+DEMO-MM-03,MM,MM Demo Henares,Center,Corredor Henares,2026,51,X18_SERIES,5,2,7,TM1
+DEMO-ECI-04,ECI,ECI Demo Oeste,Center,Madrid Centro,2026,49,ALL_MODELS,70,36,7,TM1
+DEMO-ECI-04,ECI,ECI Demo Oeste,Center,Madrid Centro,2026,50,ALL_MODELS,73,68,7,TM1
+DEMO-ECI-04,ECI,ECI Demo Oeste,Center,Madrid Centro,2026,51,ALL_MODELS,73,52,7,TM1
+DEMO-ECI-04,ECI,ECI Demo Oeste,Center,Madrid Centro,2026,50,X18_SERIES,3,0,7,TM1
+DEMO-ECI-04,ECI,ECI Demo Oeste,Center,Madrid Centro,2026,51,X18_SERIES,3,0,7,TM1
+DEMO-MM-04,MM,MM Demo Noreste,Center,Corredor Henares,2026,49,ALL_MODELS,92,72,7,TM1
+DEMO-MM-04,MM,MM Demo Noreste,Center,Corredor Henares,2026,50,ALL_MODELS,94,89,7,TM1
+DEMO-MM-04,MM,MM Demo Noreste,Center,Corredor Henares,2026,51,ALL_MODELS,94,100,7,TM1
+DEMO-MM-04,MM,MM Demo Noreste,Center,Corredor Henares,2026,50,X18_SERIES,4,1,7,TM1
+DEMO-MM-04,MM,MM Demo Noreste,Center,Corredor Henares,2026,51,X18_SERIES,4,0,7,TM1

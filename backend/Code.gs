@@ -14,7 +14,12 @@ const CONFIG = {
   MENSAJES_SHEET_NAME: "MENSAJES",
   PLANIFICACION_SHEET_NAME: "PLANIFICACION",
   MATERIALES_SHEET_NAME: "MATERIALES",
-  VERSION: "V54.2",
+  STORE_MAP_SHEET_NAME: "STORE_MASTER_MAP",
+  SALES_SNAPSHOTS_SHEET_NAME: "SALES_SNAPSHOTS",
+  INSIGHT_CASES_SHEET_NAME: "INSIGHT_CASES",
+  INSIGHT_AUDIT_SHEET_NAME: "INSIGHT_IMPORT_LOG",
+  SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
+  VERSION: "V55.2",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -47,6 +52,7 @@ function _getColMap(sheet) {
     else if (clean.includes("ECOSISTEMA") || clean.includes("NO M")) map.DISP_ECO = i;
     else if (clean.includes("COMENTARIO")) map.COMENTARIOS = i;
     else if (clean.includes("FOTO") || clean.includes("URL")) map.FOTOS = i;
+    else if (clean === "STORE CODE" || clean === "STORE_CODE" || clean.includes("CODIGO TIENDA")) map.STORE_CODE = i;
     else if (clean.includes("TRAINER") || clean.includes("USUARIO") || clean.includes("NOMBRE")) map.TRAINER = i;
   });
   return map;
@@ -283,6 +289,7 @@ function _dispatchAuthenticatedRead(action, p, session) {
   if (action === "getMaterials")      return getMaterialsCatalog();
   if (action === "getMessages")       return getMessages({ targetUser: session.user });
   if (action === "getWeekly")         return _matrixGetWeekly(params, session);
+  if (action === "getStoreInsightState") return getStoreInsightState(params, session);
   return { status: "error", message: "Accion [" + action + "] no encontrada" };
 }
 
@@ -320,9 +327,9 @@ function doPost(e) {
       _destroySession(req.token);
       return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
     }
-    const adminActions = ["getAdminData", "updateRequest", "modifyExtra", "modifyBase", "adminProcessSelection"];
+    const adminActions = ["getAdminData", "updateRequest", "modifyExtra", "modifyBase", "adminProcessSelection", "importSalesSnapshot", "saveStoreEquivalence", "syncSalesFromGoogleSheet"];
     const session = _requireSession(req, adminActions.indexOf(action) !== -1);
-    const readActions = ["getUsersList", "getVacationData", "getAdminData", "getDashboardStats", "getReportsHistory", "getCitiesList", "getFilterMetadata", "getMaterials", "getMessages", "getWeekly"];
+    const readActions = ["getUsersList", "getVacationData", "getAdminData", "getDashboardStats", "getReportsHistory", "getCitiesList", "getFilterMetadata", "getMaterials", "getMessages", "getWeekly", "getStoreInsightState"];
     let res = { status: "error", message: "Accion no encontrada" };
     if (readActions.indexOf(action) !== -1) {
       res = _dispatchAuthenticatedRead(action, req, session);
@@ -350,6 +357,10 @@ function doPost(e) {
     }
     else if (action === "transferAssignment") res = _matrixTransfer(req, session);
     else if (action === "adminProcessSelection") res = adminProcessSelection(req);
+    else if (action === "importSalesSnapshot")   res = importSalesSnapshot(req, session);
+    else if (action === "saveStoreEquivalence")  res = saveStoreEquivalence(req, session);
+    else if (action === "upsertInsightCase")     res = upsertInsightCase(req, session);
+    else if (action === "syncSalesFromGoogleSheet") res = syncSalesFromGoogleSheet(req, session);
     else if (action === "exportCustomPDF") {
       if (session.role !== "Admin") req.targetUser = session.user;
       res = generateCustomPDF(req);
@@ -1711,6 +1722,7 @@ function updateReport(p, session) {
     if (colMap.DISP_ECO !== undefined) rowData[colMap.DISP_ECO] = data.dispositivos_no_movil;
     if (colMap.COMENTARIOS !== undefined) rowData[colMap.COMENTARIOS] = data.comentarios;
     if (colMap.FOTOS !== undefined) rowData[colMap.FOTOS] = finalPhotos;
+    if (colMap.STORE_CODE !== undefined) rowData[colMap.STORE_CODE] = (data.storeCode || "").toString().trim().toUpperCase();
 
     s.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
     if (isAdmin && existingTrainer !== incomingTrainer) {
@@ -2016,6 +2028,7 @@ function handleSaveReport(data, photos, requestId) {
     if (colMap.DISP_ECO !== undefined) rowData[colMap.DISP_ECO] = data.dispositivos_no_movil;
     if (colMap.COMENTARIOS !== undefined) rowData[colMap.COMENTARIOS] = data.comentarios;
     if (colMap.FOTOS !== undefined) rowData[colMap.FOTOS] = urlsString;
+    if (colMap.STORE_CODE !== undefined) rowData[colMap.STORE_CODE] = (data.storeCode || "").toString().trim().toUpperCase();
     
     s.appendRow(rowData);
     _invalidateCache(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
@@ -2438,7 +2451,7 @@ function onManualSheetChange(e) {
 // --- AUTOMATED PDF REPORTS ---
 function setupAllTriggers() {
   const triggers = ScriptApp.getProjectTriggers();
-  ["runWeekly", "runMonthly", "runQuarterly", "runAnnual", "generateWeeklyPDFReport", "runAnnualVacationRollover"].forEach(fn => {
+  ["runWeekly", "runMonthly", "runQuarterly", "runAnnual", "generateWeeklyPDFReport", "runAnnualVacationRollover", "runFridayRouteSync"].forEach(fn => {
     triggers.forEach(t => { if (t.getHandlerFunction() === fn) ScriptApp.deleteTrigger(t); });
   });
 
@@ -2447,6 +2460,12 @@ function setupAllTriggers() {
     .timeBased()
     .onWeekDay(ScriptApp.WeekDay.MONDAY)
     .atHour(9).nearMinute(30).create();
+
+  // Friday route sync: Fridays at 08:30
+  ScriptApp.newTrigger("runFridayRouteSync")
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.FRIDAY)
+    .atHour(8).nearMinute(30).create();
 
   // Monthly: 1st of every month at 08:30
   ScriptApp.newTrigger("runMonthly")
@@ -2472,6 +2491,10 @@ function setupAllTriggers() {
     .atHour(7).nearMinute(0).create();
 
   _initVacationRolloverStateIfNeeded();
+  const props = PropertiesService.getScriptProperties();
+  if (CONFIG.SALES_SOURCE_SS_ID && !props.getProperty("SALES_SOURCE_SS_ID")) {
+    props.setProperty("SALES_SOURCE_SS_ID", CONFIG.SALES_SOURCE_SS_ID);
+  }
 }
 
 function runAnnualVacationRollover() {
@@ -3850,5 +3873,1069 @@ function _generateCalendarFeed(p) {
 
   return ContentService.createTextOutput(icsLines.join("\r\n"))
     .setMimeType(ContentService.MimeType.ICAL);
+}
+
+// ==================================================
+// XIAOMI STORE INSIGHT (V55.0 - Almacenamiento Privado)
+// ==================================================
+
+function _getOrCreateInsightSheet(ss, sheetName, headers) {
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.appendRow(headers);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+  }
+  return sheet;
+}
+
+function getStoreInsightState(p, session) {
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const mapSheet = _getOrCreateInsightSheet(ss, CONFIG.STORE_MAP_SHEET_NAME, ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"]);
+    const snapSheet = _getOrCreateInsightSheet(ss, CONFIG.SALES_SNAPSHOTS_SHEET_NAME, ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt"]);
+    const caseSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_CASES_SHEET_NAME, ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt"]);
+    const logSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_AUDIT_SHEET_NAME, ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"]);
+
+    const toObjects = function(sheet) {
+      const vals = sheet.getDataRange().getValues();
+      if (!vals || vals.length <= 1) return [];
+      const hdrs = vals[0].map(function(h) { return String(h || "").trim(); });
+      const out = [];
+      for (let i = 1; i < vals.length; i++) {
+        if (!vals[i].some(function(c) { return c !== "" && c !== null; })) continue;
+        const obj = {};
+        hdrs.forEach(function(h, idx) { if (h) obj[h] = vals[i][idx]; });
+        out.push(obj);
+      }
+      return out;
+    };
+
+    const props = PropertiesService.getScriptProperties();
+    const effectiveSourceId = props.getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+    let lastSyncMeta = null;
+    try {
+      const rawMeta = props.getProperty("SALES_LAST_SYNC_META");
+      if (rawMeta) lastSyncMeta = JSON.parse(rawMeta);
+    } catch (metaErr) {}
+
+    let snapshots = toObjects(snapSheet);
+    const todayIso = Utilities ? (function() { const d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); })() : "";
+    const isFriday = (new Date()).getDay() === 5;
+    const syncedToday = lastSyncMeta && String(lastSyncMeta.at || "").slice(0, 10) === todayIso;
+    if (effectiveSourceId && (snapshots.length === 0 || (isFriday && !syncedToday))) {
+      try {
+        const autoRes = syncSalesFromGoogleSheet({ spreadsheetId: effectiveSourceId, saveAsDefault: true }, { user: snapshots.length === 0 ? "AUTO_INITIAL_SYNC" : "AUTO_FRIDAY_ON_READ", role: "Admin" });
+        if (autoRes && autoRes.status === "success") {
+          snapshots = toObjects(snapSheet);
+          const rawMetaAfter = props.getProperty("SALES_LAST_SYNC_META");
+          if (rawMetaAfter) lastSyncMeta = JSON.parse(rawMetaAfter);
+        }
+      } catch (autoErr) {}
+    }
+
+    const storeMap = toObjects(mapSheet);
+    const aliasToCode = {};
+    storeMap.forEach(function(m) {
+      if (String(m.status || "").toLowerCase() === "approved" && m.storeCode) {
+        if (m.appAlias) aliasToCode[String(m.appAlias).trim().toLowerCase()] = String(m.storeCode).trim().toUpperCase();
+        if (m.excelName) aliasToCode[String(m.excelName).trim().toLowerCase()] = String(m.storeCode).trim().toUpperCase();
+      }
+    });
+
+    const completedReports = [];
+    try {
+      const repSheet = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
+      if (repSheet) {
+        const repColMap = _getColMap(repSheet);
+        const repVals = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME, false);
+        for (let r = Math.max(1, repVals.length - 400); r < repVals.length; r++) {
+          const row = repVals[r];
+          const rawCode = repColMap.STORE_CODE !== undefined ? String(row[repColMap.STORE_CODE] || "").trim().toUpperCase() : "";
+          const distName = repColMap.DISTRIBUIDOR !== undefined ? String(row[repColMap.DISTRIBUIDOR] || "").trim().toLowerCase() : "";
+          const resolvedCode = rawCode || (distName ? (aliasToCode[distName] || "") : "");
+          if (!resolvedCode) continue;
+          const fVal = repColMap.FECHA !== undefined ? row[repColMap.FECHA] : "";
+          const fDate = fVal instanceof Date ? fVal : parseDateStable(fVal);
+          const fIso = fDate ? (fDate.getFullYear() + "-" + ("0" + (fDate.getMonth() + 1)).slice(-2) + "-" + ("0" + fDate.getDate()).slice(-2)) : String(fVal || "");
+          completedReports.push({
+            storeCode: resolvedCode,
+            fecha: fIso,
+            contenidos: repColMap.CONTENIDOS !== undefined ? String(row[repColMap.CONTENIDOS] || "") : ""
+          });
+        }
+      }
+    } catch (repErr) {}
+
+    return {
+      status: "success",
+      sourceConfigured: Boolean(effectiveSourceId),
+      lastSyncMeta: lastSyncMeta,
+      storeMap: storeMap,
+      snapshots: snapshots,
+      cases: toObjects(caseSheet),
+      completedReports: completedReports,
+      importLog: toObjects(logSheet).slice(-20)
+    };
+  } catch (e) {
+    return { status: "error", message: e.toString() };
+  }
+}
+
+function importSalesSnapshot(req, session) {
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const sourceSheet = String(req.sourceSheet || "").trim().toUpperCase();
+    const rows = req.rows;
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const snapHeaders = ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt"];
+    const logHeaders = ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"];
+
+    lock.waitLock(10000);
+    locked = true;
+
+    const snapSheet = _getOrCreateInsightSheet(ss, CONFIG.SALES_SNAPSHOTS_SHEET_NAME, snapHeaders);
+    const logSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_AUDIT_SHEET_NAME, logHeaders);
+    const nowIso = new Date().toISOString();
+
+    if (sourceSheet === "AM - WEEKLY" || !Array.isArray(rows) || rows.length === 0) {
+      const reason = sourceSheet === "AM - WEEKLY" ? "BLOCKED_SHEET_AM_WEEKLY" : "EMPTY_OR_INVALID_BATCH";
+      logSheet.appendRow([nowIso, "rollback", sourceSheet || "UNKNOWN", 0, 0, 0, 0, reason, session.user]);
+      return { status: "error", code: "IMPORT_ROLLBACK", message: "Importación abortada (" + reason + "). Se mantiene el último corte válido." };
+    }
+
+    const existing = snapSheet.getDataRange().getValues();
+    const keyToIdx = {};
+    for (let i = 1; i < existing.length; i++) {
+      const k = String(existing[i][0] || "").trim();
+      if (k) keyToIdx[k] = i;
+    }
+
+    let inserted = 0, updated = 0, skippedSubtotals = 0, formulaErrors = 0;
+    const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
+    const toNumOrEmpty = function(v) {
+      if (v === null || v === undefined || v === "") return "";
+      const s = String(v).trim().toUpperCase();
+      if (errTokens.indexOf(s) !== -1) { formulaErrors++; return ""; }
+      const n = Number(s.replace(",", "."));
+      return isNaN(n) ? "" : n;
+    };
+
+    rows.forEach(function(r) {
+      if (!r || typeof r !== "object") return;
+      const code = String(r.storeCode || "").trim().toUpperCase();
+      const sName = String(r.storeName || "").trim();
+      const upperName = sName.toUpperCase();
+      if (upperName === "TOTAL" || upperName.indexOf("TOTAL ") === 0 || code === "TOTAL") {
+        skippedSubtotals++;
+        return;
+      }
+      const isoYear = Number(r.isoYear);
+      const isoWeek = Number(r.isoWeek);
+      if (!code || isNaN(isoYear) || isNaN(isoWeek)) return;
+      const gama = String(r.gama || "ALL_MODELS").trim().toUpperCase();
+      const key = code + "|" + isoYear + "|" + isoWeek + "|" + gama;
+      const rowArr = [
+        key, code, String(r.chain || "").trim().toUpperCase(), sName,
+        String(r.region || "").trim(), String(r.cluster || "").trim(),
+        isoYear, isoWeek, gama, toNumOrEmpty(r.target), toNumOrEmpty(r.sellOut),
+        Number(r.daysReported) || 7, String(r.owner || "").trim(), nowIso
+      ];
+      if (Object.prototype.hasOwnProperty.call(keyToIdx, key)) {
+        existing[keyToIdx[key]] = rowArr;
+        updated++;
+      } else {
+        keyToIdx[key] = existing.length;
+        existing.push(rowArr);
+        inserted++;
+      }
+    });
+
+    if (existing.length > 1) {
+      snapSheet.getRange(1, 1, existing.length, snapHeaders.length).setValues(existing);
+    }
+    logSheet.appendRow([nowIso, "ok", sourceSheet || "CSV", inserted, updated, skippedSubtotals, formulaErrors, "", session.user]);
+    return { status: "success", audit: { inserted: inserted, updated: updated, skippedSubtotals: skippedSubtotals, formulaErrors: formulaErrors } };
+  } catch (e) {
+    return { status: "error", message: e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function _extractSpreadsheetId(input) {
+  const s = String(input || "").trim();
+  if (!s) return "";
+  const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (urlMatch) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return "";
+}
+
+function configureWeeklySalesSheet(urlOrId) {
+  const ssId = _extractSpreadsheetId(urlOrId);
+  if (!ssId) throw new Error("ID o enlace de Google Sheet no válido.");
+  PropertiesService.getScriptProperties().setProperty("SALES_SOURCE_SS_ID", ssId);
+  return { status: "success", spreadsheetId: ssId };
+}
+
+function _defaultTrainerForRegion(region) {
+  const r = String(region || "").trim().toLowerCase();
+  if (r === "center" || r === "centro") return "TM1";
+  if (r === "east" || r === "este" || r === "levante") return "TL1";
+  if (r === "northeast" || r === "noreste" || r === "cataluña") return "TB1";
+  if (r === "south" || r === "sur" || r === "canary islands" || r === "canarias") return "TS1";
+  if (r === "north" || r === "norte") return "TN1";
+  return "";
+}
+
+function _detectReportedDaysFromDailySheet(dailySheet) {
+  if (!dailySheet) return 7;
+  try {
+    const vals = dailySheet.getDataRange().getValues();
+    if (!vals || vals.length < 3) return 7;
+    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+    const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
+    if (dayCols.some(function(c) { return c === -1; })) return 7;
+
+    let activeDays = 0;
+    for (let d = 0; d < dayCols.length; d++) {
+      const colIdx = dayCols[d];
+      let hasSales = false;
+      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+        const val = Number(vals[r][colIdx]);
+        if (!isNaN(val) && val > 0) { hasSales = true; break; }
+      }
+      if (hasSales) activeDays = d + 1;
+    }
+    return activeDays > 0 ? activeDays : 7;
+  } catch (e) {
+    return 7;
+  }
+}
+
+function _extractRowsFromSalesSpreadsheet(sourceSs) {
+  const title = String(sourceSs.getName() || "");
+  const yearMatch = title.match(/\b(20\d{2})\b/);
+  const weekMatch = title.match(/\bW(\d{1,2})\b/i);
+  const detectedYear = yearMatch ? Number(yearMatch[1]) : (new Date()).getFullYear();
+
+  const revSheet = sourceSs.getSheetByName("REVENUE");
+  const soSheet = sourceSs.getSheetByName("SO");
+  const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
+  if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
+
+  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const revBlocks = [];
+  if (revSheet) {
+    const revVals = revSheet.getDataRange().getValues();
+    if (revVals.length >= 4) {
+      const wRow = revVals[1];
+      for (let c = 0; c < wRow.length; c++) {
+        const lbl = String(wRow[c] || "").trim().toUpperCase();
+        const wm = lbl.match(/^W(\d{1,2})$/);
+        if (wm) {
+          const wNum = Number(wm[1]);
+          if (wNum > detectedWeek) detectedWeek = wNum;
+          revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
+        }
+      }
+    }
+  }
+  if (!detectedWeek) detectedWeek = 51;
+  const daysReported = _detectReportedDaysFromDailySheet(dailySheet);
+
+  const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
+  const cleanCell = function(v) {
+    if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "string" && errTokens.indexOf(v.trim().toUpperCase()) !== -1) return v.trim().toUpperCase();
+    return v;
+  };
+  const isSubtotal = function(code, name) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim().toUpperCase();
+    return c === "TOTAL" || n === "TOTAL" || n.indexOf("TOTAL ") === 0 || n === "SUBTOTAL";
+  };
+
+  const rows = [];
+  const storesMeta = {};
+
+  // 1. Parse current week from SO by header labels
+  const soVals = soSheet.getDataRange().getValues();
+  if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
+  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  const cCode = soHdr.indexOf("STORE CODE");
+  const cRet = soHdr.indexOf("RETAILER");
+  const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
+  const cReg = soHdr.indexOf("REGION");
+  const cTgtAll = soHdr.findIndex(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; });
+  const cSoAll = soHdr.findIndex(function(h) { return h === "SO AL MODELS" || h === "SO ALL MODELS"; });
+  const cTgtX18 = soHdr.findIndex(function(h) { return h.indexOf("TTL TGT X18") !== -1; });
+  const cSoX18 = soHdr.findIndex(function(h) { return h === "SI XIAOMI 18 SERIES" || h === "SO XIAOMI 18 SERIES"; });
+
+  if (cCode === -1 || cTgtAll === -1 || cSoAll === -1) {
+    throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
+  }
+
+  for (let r = 2; r < soVals.length; r++) {
+    const row = soVals[r];
+    const code = String(row[cCode] || "").trim().toUpperCase();
+    const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
+    if (!code && !sName) continue;
+    if (isSubtotal(code, sName) || !code) continue;
+    const chain = cRet !== -1 ? String(row[cRet] || "").trim().toUpperCase() : "";
+    const region = cReg !== -1 ? String(row[cReg] || "").trim() : "";
+    const owner = _defaultTrainerForRegion(region);
+
+    storesMeta[code] = { storeCode: code, chain: chain, excelName: sName, region: region, cluster: region, owner: owner };
+
+    rows.push({
+      storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+      isoYear: detectedYear, isoWeek: detectedWeek, gama: "ALL_MODELS",
+      target: cleanCell(row[cTgtAll]), sellOut: cleanCell(row[cSoAll]),
+      daysReported: daysReported, owner: owner
+    });
+
+    if (cTgtX18 !== -1 && cSoX18 !== -1) {
+      rows.push({
+        storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+        isoYear: detectedYear, isoWeek: detectedWeek, gama: "X18_SERIES",
+        target: cleanCell(row[cTgtX18]), sellOut: cleanCell(row[cSoX18]),
+        daysReported: daysReported, owner: owner
+      });
+    }
+  }
+
+  // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
+  if (revSheet && revBlocks.length > 0) {
+    const revVals = revSheet.getDataRange().getValues();
+    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const rCodeCol = revSub.indexOf("STORE CODE");
+    const rRetCol = revSub.indexOf("RETAILER");
+    const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
+    const rRegCol = revSub.indexOf("REGION");
+
+    if (rCodeCol !== -1) {
+      for (let r = 3; r < revVals.length; r++) {
+        const row = revVals[r];
+        const code = String(row[rCodeCol] || "").trim().toUpperCase();
+        const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
+        if (!code || isSubtotal(code, sName)) continue;
+        const chain = rRetCol !== -1 ? String(row[rRetCol] || "").trim().toUpperCase() : "";
+        const region = rRegCol !== -1 ? String(row[rRegCol] || "").trim() : "";
+        const owner = _defaultTrainerForRegion(region);
+
+        revBlocks.forEach(function(blk) {
+          if (blk.isoWeek === detectedWeek) return;
+          const sc = blk.startCol;
+          rows.push({
+            storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
+            daysReported: 7, owner: owner
+          });
+        });
+      }
+    }
+  }
+
+  return { rows: rows, detectedYear: detectedYear, detectedWeek: detectedWeek, daysReported: daysReported, storesMeta: storesMeta };
+}
+
+function syncSalesFromGoogleSheet(req, session) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const providedId = _extractSpreadsheetId((req && (req.sheetUrl || req.spreadsheetId)) || "");
+    const ssId = providedId || props.getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+    if (!ssId) {
+      return { status: "error", message: "No hay Google Sheet semanal configurado. Pega el enlace primero." };
+    }
+    if (providedId && (!req || req.saveAsDefault !== false)) {
+      props.setProperty("SALES_SOURCE_SS_ID", providedId);
+    }
+
+    const sourceSs = SpreadsheetApp.openById(ssId);
+    const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
+    if (!extracted.rows || extracted.rows.length === 0) {
+      throw new Error("No se extrajeron filas válidas del Google Sheet.");
+    }
+
+    const importRes = importSalesSnapshot({
+      sourceSheet: "GOOGLE_SHEET_W" + extracted.detectedWeek,
+      rows: extracted.rows
+    }, session);
+    if (importRes.status !== "success") return importRes;
+
+    // Seed pending entries in STORE_MASTER_MAP only for brand-new store codes
+    const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const mapHeaders = ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"];
+    lock.waitLock(10000);
+    locked = true;
+    const mapSheet = _getOrCreateInsightSheet(targetSs, CONFIG.STORE_MAP_SHEET_NAME, mapHeaders);
+    const existingMap = mapSheet.getDataRange().getValues();
+    const knownCodes = {};
+    for (let i = 1; i < existingMap.length; i++) {
+      const k = String(existingMap[i][0] || "").trim().toUpperCase();
+      if (k) knownCodes[k] = true;
+    }
+    const nowIso = new Date().toISOString();
+    const newMapRows = [];
+    Object.keys(extracted.storesMeta).forEach(function(code) {
+      if (!knownCodes[code]) {
+        const m = extracted.storesMeta[code];
+        newMapRows.push([code, m.chain, m.excelName, "", m.region, m.cluster, m.owner, "pending", session.user, nowIso]);
+      }
+    });
+    if (newMapRows.length > 0) {
+      mapSheet.getRange(mapSheet.getLastRow() + 1, 1, newMapRows.length, mapHeaders.length).setValues(newMapRows);
+    }
+
+    const meta = {
+      at: nowIso,
+      year: extracted.detectedYear,
+      week: extracted.detectedWeek,
+      daysReported: extracted.daysReported,
+      rowsImported: extracted.rows.length,
+      newPendingStores: newMapRows.length
+    };
+    props.setProperty("SALES_LAST_SYNC_META", JSON.stringify(meta));
+    return { status: "success", audit: importRes.audit, meta: meta };
+  } catch (e) {
+    try {
+      const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+      const logSheet = _getOrCreateInsightSheet(targetSs, CONFIG.INSIGHT_AUDIT_SHEET_NAME, ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"]);
+      logSheet.appendRow([new Date().toISOString(), "rollback", "GOOGLE_SHEET_SYNC", 0, 0, 0, 0, e.toString(), (session && session.user) || "SYSTEM"]);
+    } catch (logErr) {}
+    return { status: "error", code: "SYNC_ROLLBACK", message: "Sincronización cancelada; se conserva el último corte válido. Detalle: " + e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function runFridayRouteSync() {
+  const ssId = PropertiesService.getScriptProperties().getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+  if (!ssId) return { status: "skipped", reason: "NO_SALES_SOURCE_CONFIGURED" };
+  return syncSalesFromGoogleSheet({ spreadsheetId: ssId }, { user: "AUTO_FRIDAY_TRIGGER", role: "Admin" });
+}
+
+function saveStoreEquivalence(req, session) {
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const code = String(req.storeCode || "").trim().toUpperCase();
+    if (!code) return { status: "error", message: "storeCode obligatorio" };
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const headers = ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"];
+    lock.waitLock(10000);
+    locked = true;
+    const sheet = _getOrCreateInsightSheet(ss, CONFIG.STORE_MAP_SHEET_NAME, headers);
+    const vals = sheet.getDataRange().getValues();
+    const nowIso = new Date().toISOString();
+    const rowArr = [
+      code, String(req.chain || "").trim().toUpperCase(), String(req.excelName || "").trim(),
+      String(req.appAlias || "").trim(), String(req.region || "").trim(), String(req.cluster || "").trim(),
+      String(req.owner || "").trim(), String(req.status || "pending").trim(), session.user, nowIso
+    ];
+    let foundIdx = -1;
+    for (let i = 1; i < vals.length; i++) {
+      if (String(vals[i][0] || "").trim().toUpperCase() === code) { foundIdx = i + 1; break; }
+    }
+    if (foundIdx >= 2) {
+      sheet.getRange(foundIdx, 1, 1, headers.length).setValues([rowArr]);
+    } else {
+      sheet.appendRow(rowArr);
+    }
+    return { status: "success", storeCode: code };
+  } catch (e) {
+    return { status: "error", message: e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function _extractSpreadsheetId(input) {
+  const s = String(input || "").trim();
+  if (!s) return "";
+  const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (urlMatch) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return "";
+}
+
+function configureWeeklySalesSheet(urlOrId) {
+  const ssId = _extractSpreadsheetId(urlOrId);
+  if (!ssId) throw new Error("ID o enlace de Google Sheet no válido.");
+  PropertiesService.getScriptProperties().setProperty("SALES_SOURCE_SS_ID", ssId);
+  return { status: "success", spreadsheetId: ssId };
+}
+
+function _defaultTrainerForRegion(region) {
+  const r = String(region || "").trim().toLowerCase();
+  if (r === "center" || r === "centro") return "TM1";
+  if (r === "east" || r === "este" || r === "levante") return "TL1";
+  if (r === "northeast" || r === "noreste" || r === "cataluña") return "TB1";
+  if (r === "south" || r === "sur" || r === "canary islands" || r === "canarias") return "TS1";
+  if (r === "north" || r === "norte") return "TN1";
+  return "";
+}
+
+function _detectReportedDaysFromDailySheet(dailySheet) {
+  if (!dailySheet) return 7;
+  try {
+    const vals = dailySheet.getDataRange().getValues();
+    if (!vals || vals.length < 3) return 7;
+    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+    const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
+    if (dayCols.some(function(c) { return c === -1; })) return 7;
+
+    let activeDays = 0;
+    for (let d = 0; d < dayCols.length; d++) {
+      const colIdx = dayCols[d];
+      let hasSales = false;
+      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+        const val = Number(vals[r][colIdx]);
+        if (!isNaN(val) && val > 0) { hasSales = true; break; }
+      }
+      if (hasSales) activeDays = d + 1;
+    }
+    return activeDays > 0 ? activeDays : 7;
+  } catch (e) {
+    return 7;
+  }
+}
+
+function _extractRowsFromSalesSpreadsheet(sourceSs) {
+  const title = String(sourceSs.getName() || "");
+  const yearMatch = title.match(/\b(20\d{2})\b/);
+  const weekMatch = title.match(/\bW(\d{1,2})\b/i);
+  const detectedYear = yearMatch ? Number(yearMatch[1]) : (new Date()).getFullYear();
+
+  const revSheet = sourceSs.getSheetByName("REVENUE");
+  const soSheet = sourceSs.getSheetByName("SO");
+  const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
+  if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
+
+  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const revBlocks = [];
+  if (revSheet) {
+    const revVals = revSheet.getDataRange().getValues();
+    if (revVals.length >= 4) {
+      const wRow = revVals[1];
+      for (let c = 0; c < wRow.length; c++) {
+        const lbl = String(wRow[c] || "").trim().toUpperCase();
+        const wm = lbl.match(/^W(\d{1,2})$/);
+        if (wm) {
+          const wNum = Number(wm[1]);
+          if (wNum > detectedWeek) detectedWeek = wNum;
+          revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
+        }
+      }
+    }
+  }
+  if (!detectedWeek) detectedWeek = 51;
+  const daysReported = _detectReportedDaysFromDailySheet(dailySheet);
+
+  const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
+  const cleanCell = function(v) {
+    if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "string" && errTokens.indexOf(v.trim().toUpperCase()) !== -1) return v.trim().toUpperCase();
+    return v;
+  };
+  const isSubtotal = function(code, name) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim().toUpperCase();
+    return c === "TOTAL" || n === "TOTAL" || n.indexOf("TOTAL ") === 0 || n === "SUBTOTAL";
+  };
+
+  const rows = [];
+  const storesMeta = {};
+
+  // 1. Parse current week from SO by header labels
+  const soVals = soSheet.getDataRange().getValues();
+  if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
+  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  const cCode = soHdr.indexOf("STORE CODE");
+  const cRet = soHdr.indexOf("RETAILER");
+  const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
+  const cReg = soHdr.indexOf("REGION");
+  const cTgtAll = soHdr.findIndex(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; });
+  const cSoAll = soHdr.findIndex(function(h) { return h === "SO AL MODELS" || h === "SO ALL MODELS"; });
+  const cTgtX18 = soHdr.findIndex(function(h) { return h.indexOf("TTL TGT X18") !== -1; });
+  const cSoX18 = soHdr.findIndex(function(h) { return h === "SI XIAOMI 18 SERIES" || h === "SO XIAOMI 18 SERIES"; });
+
+  if (cCode === -1 || cTgtAll === -1 || cSoAll === -1) {
+    throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
+  }
+
+  for (let r = 2; r < soVals.length; r++) {
+    const row = soVals[r];
+    const code = String(row[cCode] || "").trim().toUpperCase();
+    const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
+    if (!code && !sName) continue;
+    if (isSubtotal(code, sName) || !code) continue;
+    const chain = cRet !== -1 ? String(row[cRet] || "").trim().toUpperCase() : "";
+    const region = cReg !== -1 ? String(row[cReg] || "").trim() : "";
+    const owner = _defaultTrainerForRegion(region);
+
+    storesMeta[code] = { storeCode: code, chain: chain, excelName: sName, region: region, cluster: region, owner: owner };
+
+    rows.push({
+      storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+      isoYear: detectedYear, isoWeek: detectedWeek, gama: "ALL_MODELS",
+      target: cleanCell(row[cTgtAll]), sellOut: cleanCell(row[cSoAll]),
+      daysReported: daysReported, owner: owner
+    });
+
+    if (cTgtX18 !== -1 && cSoX18 !== -1) {
+      rows.push({
+        storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+        isoYear: detectedYear, isoWeek: detectedWeek, gama: "X18_SERIES",
+        target: cleanCell(row[cTgtX18]), sellOut: cleanCell(row[cSoX18]),
+        daysReported: daysReported, owner: owner
+      });
+    }
+  }
+
+  // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
+  if (revSheet && revBlocks.length > 0) {
+    const revVals = revSheet.getDataRange().getValues();
+    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const rCodeCol = revSub.indexOf("STORE CODE");
+    const rRetCol = revSub.indexOf("RETAILER");
+    const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
+    const rRegCol = revSub.indexOf("REGION");
+
+    if (rCodeCol !== -1) {
+      for (let r = 3; r < revVals.length; r++) {
+        const row = revVals[r];
+        const code = String(row[rCodeCol] || "").trim().toUpperCase();
+        const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
+        if (!code || isSubtotal(code, sName)) continue;
+        const chain = rRetCol !== -1 ? String(row[rRetCol] || "").trim().toUpperCase() : "";
+        const region = rRegCol !== -1 ? String(row[rRegCol] || "").trim() : "";
+        const owner = _defaultTrainerForRegion(region);
+
+        revBlocks.forEach(function(blk) {
+          if (blk.isoWeek === detectedWeek) return;
+          const sc = blk.startCol;
+          rows.push({
+            storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
+            daysReported: 7, owner: owner
+          });
+        });
+      }
+    }
+  }
+
+  return { rows: rows, detectedYear: detectedYear, detectedWeek: detectedWeek, daysReported: daysReported, storesMeta: storesMeta };
+}
+
+function syncSalesFromGoogleSheet(req, session) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const providedId = _extractSpreadsheetId((req && (req.sheetUrl || req.spreadsheetId)) || "");
+    const ssId = providedId || props.getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+    if (!ssId) {
+      return { status: "error", message: "No hay Google Sheet semanal configurado. Pega el enlace primero." };
+    }
+    if (providedId && (!req || req.saveAsDefault !== false)) {
+      props.setProperty("SALES_SOURCE_SS_ID", providedId);
+    }
+
+    const sourceSs = SpreadsheetApp.openById(ssId);
+    const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
+    if (!extracted.rows || extracted.rows.length === 0) {
+      throw new Error("No se extrajeron filas válidas del Google Sheet.");
+    }
+
+    const importRes = importSalesSnapshot({
+      sourceSheet: "GOOGLE_SHEET_W" + extracted.detectedWeek,
+      rows: extracted.rows
+    }, session);
+    if (importRes.status !== "success") return importRes;
+
+    // Seed pending entries in STORE_MASTER_MAP only for brand-new store codes
+    const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const mapHeaders = ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"];
+    lock.waitLock(10000);
+    locked = true;
+    const mapSheet = _getOrCreateInsightSheet(targetSs, CONFIG.STORE_MAP_SHEET_NAME, mapHeaders);
+    const existingMap = mapSheet.getDataRange().getValues();
+    const knownCodes = {};
+    for (let i = 1; i < existingMap.length; i++) {
+      const k = String(existingMap[i][0] || "").trim().toUpperCase();
+      if (k) knownCodes[k] = true;
+    }
+    const nowIso = new Date().toISOString();
+    const newMapRows = [];
+    Object.keys(extracted.storesMeta).forEach(function(code) {
+      if (!knownCodes[code]) {
+        const m = extracted.storesMeta[code];
+        newMapRows.push([code, m.chain, m.excelName, "", m.region, m.cluster, m.owner, "pending", session.user, nowIso]);
+      }
+    });
+    if (newMapRows.length > 0) {
+      mapSheet.getRange(mapSheet.getLastRow() + 1, 1, newMapRows.length, mapHeaders.length).setValues(newMapRows);
+    }
+
+    const meta = {
+      at: nowIso,
+      year: extracted.detectedYear,
+      week: extracted.detectedWeek,
+      daysReported: extracted.daysReported,
+      rowsImported: extracted.rows.length,
+      newPendingStores: newMapRows.length
+    };
+    props.setProperty("SALES_LAST_SYNC_META", JSON.stringify(meta));
+    return { status: "success", audit: importRes.audit, meta: meta };
+  } catch (e) {
+    try {
+      const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+      const logSheet = _getOrCreateInsightSheet(targetSs, CONFIG.INSIGHT_AUDIT_SHEET_NAME, ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"]);
+      logSheet.appendRow([new Date().toISOString(), "rollback", "GOOGLE_SHEET_SYNC", 0, 0, 0, 0, e.toString(), (session && session.user) || "SYSTEM"]);
+    } catch (logErr) {}
+    return { status: "error", code: "SYNC_ROLLBACK", message: "Sincronización cancelada; se conserva el último corte válido. Detalle: " + e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function runFridayRouteSync() {
+  const ssId = PropertiesService.getScriptProperties().getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+  if (!ssId) return { status: "skipped", reason: "NO_SALES_SOURCE_CONFIGURED" };
+  return syncSalesFromGoogleSheet({ spreadsheetId: ssId }, { user: "AUTO_FRIDAY_TRIGGER", role: "Admin" });
+}
+
+function upsertInsightCase(req, session) {
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const code = String(req.storeCode || "").trim().toUpperCase();
+    const gama = String(req.gama || "X18_SERIES").trim().toUpperCase();
+    const status = String(req.status || "Validar con tienda").trim();
+    const behavior = String(req.observableBehavior || "").trim();
+    if (!code) return { status: "error", message: "storeCode obligatorio" };
+    if (status === "Cerrado" && !behavior) {
+      return { status: "error", message: "Para cerrar el caso registra una conducta observable en revisita." };
+    }
+    const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const headers = ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt"];
+    lock.waitLock(10000);
+    locked = true;
+    const sheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_CASES_SHEET_NAME, headers);
+    const vals = sheet.getDataRange().getValues();
+    const nowIso = new Date().toISOString();
+    let foundIdx = -1;
+    let existingId = "";
+    for (let i = 1; i < vals.length; i++) {
+      if (String(vals[i][1] || "").trim().toUpperCase() === code && String(vals[i][2] || "").trim().toUpperCase() === gama && String(vals[i][3] || "") !== "Cerrado") {
+        foundIdx = i + 1;
+        existingId = String(vals[i][0] || "");
+        break;
+      }
+    }
+    const caseId = existingId || String(req.caseId || ("CASE-" + code + "-" + gama));
+    const rowArr = [
+      caseId, code, gama, status, String(req.detectedSignal || "").trim(),
+      String(req.contextCheck || "pending").trim(), String(req.actionTaken || "").trim(),
+      behavior, String(req.reviewDate || "").trim(), session.user, nowIso
+    ];
+    if (foundIdx >= 2) {
+      sheet.getRange(foundIdx, 1, 1, headers.length).setValues([rowArr]);
+    } else {
+      sheet.appendRow(rowArr);
+    }
+    return { status: "success", caseId: caseId };
+  } catch (e) {
+    return { status: "error", message: e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function _extractSpreadsheetId(input) {
+  const s = String(input || "").trim();
+  if (!s) return "";
+  const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (urlMatch) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return "";
+}
+
+function configureWeeklySalesSheet(urlOrId) {
+  const ssId = _extractSpreadsheetId(urlOrId);
+  if (!ssId) throw new Error("ID o enlace de Google Sheet no válido.");
+  PropertiesService.getScriptProperties().setProperty("SALES_SOURCE_SS_ID", ssId);
+  return { status: "success", spreadsheetId: ssId };
+}
+
+function _defaultTrainerForRegion(region) {
+  const r = String(region || "").trim().toLowerCase();
+  if (r === "center" || r === "centro") return "TM1";
+  if (r === "east" || r === "este" || r === "levante") return "TL1";
+  if (r === "northeast" || r === "noreste" || r === "cataluña") return "TB1";
+  if (r === "south" || r === "sur" || r === "canary islands" || r === "canarias") return "TS1";
+  if (r === "north" || r === "norte") return "TN1";
+  return "";
+}
+
+function _detectReportedDaysFromDailySheet(dailySheet) {
+  if (!dailySheet) return 7;
+  try {
+    const vals = dailySheet.getDataRange().getValues();
+    if (!vals || vals.length < 3) return 7;
+    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+    const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
+    if (dayCols.some(function(c) { return c === -1; })) return 7;
+
+    let activeDays = 0;
+    for (let d = 0; d < dayCols.length; d++) {
+      const colIdx = dayCols[d];
+      let hasSales = false;
+      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+        const val = Number(vals[r][colIdx]);
+        if (!isNaN(val) && val > 0) { hasSales = true; break; }
+      }
+      if (hasSales) activeDays = d + 1;
+    }
+    return activeDays > 0 ? activeDays : 7;
+  } catch (e) {
+    return 7;
+  }
+}
+
+function _extractRowsFromSalesSpreadsheet(sourceSs) {
+  const title = String(sourceSs.getName() || "");
+  const yearMatch = title.match(/\b(20\d{2})\b/);
+  const weekMatch = title.match(/\bW(\d{1,2})\b/i);
+  const detectedYear = yearMatch ? Number(yearMatch[1]) : (new Date()).getFullYear();
+
+  const revSheet = sourceSs.getSheetByName("REVENUE");
+  const soSheet = sourceSs.getSheetByName("SO");
+  const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
+  if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
+
+  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const revBlocks = [];
+  if (revSheet) {
+    const revVals = revSheet.getDataRange().getValues();
+    if (revVals.length >= 4) {
+      const wRow = revVals[1];
+      for (let c = 0; c < wRow.length; c++) {
+        const lbl = String(wRow[c] || "").trim().toUpperCase();
+        const wm = lbl.match(/^W(\d{1,2})$/);
+        if (wm) {
+          const wNum = Number(wm[1]);
+          if (wNum > detectedWeek) detectedWeek = wNum;
+          revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
+        }
+      }
+    }
+  }
+  if (!detectedWeek) detectedWeek = 51;
+  const daysReported = _detectReportedDaysFromDailySheet(dailySheet);
+
+  const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
+  const cleanCell = function(v) {
+    if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "string" && errTokens.indexOf(v.trim().toUpperCase()) !== -1) return v.trim().toUpperCase();
+    return v;
+  };
+  const isSubtotal = function(code, name) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim().toUpperCase();
+    return c === "TOTAL" || n === "TOTAL" || n.indexOf("TOTAL ") === 0 || n === "SUBTOTAL";
+  };
+
+  const rows = [];
+  const storesMeta = {};
+
+  // 1. Parse current week from SO by header labels
+  const soVals = soSheet.getDataRange().getValues();
+  if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
+  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  const cCode = soHdr.indexOf("STORE CODE");
+  const cRet = soHdr.indexOf("RETAILER");
+  const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
+  const cReg = soHdr.indexOf("REGION");
+  const cTgtAll = soHdr.findIndex(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; });
+  const cSoAll = soHdr.findIndex(function(h) { return h === "SO AL MODELS" || h === "SO ALL MODELS"; });
+  const cTgtX18 = soHdr.findIndex(function(h) { return h.indexOf("TTL TGT X18") !== -1; });
+  const cSoX18 = soHdr.findIndex(function(h) { return h === "SI XIAOMI 18 SERIES" || h === "SO XIAOMI 18 SERIES"; });
+
+  if (cCode === -1 || cTgtAll === -1 || cSoAll === -1) {
+    throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
+  }
+
+  for (let r = 2; r < soVals.length; r++) {
+    const row = soVals[r];
+    const code = String(row[cCode] || "").trim().toUpperCase();
+    const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
+    if (!code && !sName) continue;
+    if (isSubtotal(code, sName) || !code) continue;
+    const chain = cRet !== -1 ? String(row[cRet] || "").trim().toUpperCase() : "";
+    const region = cReg !== -1 ? String(row[cReg] || "").trim() : "";
+    const owner = _defaultTrainerForRegion(region);
+
+    storesMeta[code] = { storeCode: code, chain: chain, excelName: sName, region: region, cluster: region, owner: owner };
+
+    rows.push({
+      storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+      isoYear: detectedYear, isoWeek: detectedWeek, gama: "ALL_MODELS",
+      target: cleanCell(row[cTgtAll]), sellOut: cleanCell(row[cSoAll]),
+      daysReported: daysReported, owner: owner
+    });
+
+    if (cTgtX18 !== -1 && cSoX18 !== -1) {
+      rows.push({
+        storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+        isoYear: detectedYear, isoWeek: detectedWeek, gama: "X18_SERIES",
+        target: cleanCell(row[cTgtX18]), sellOut: cleanCell(row[cSoX18]),
+        daysReported: daysReported, owner: owner
+      });
+    }
+  }
+
+  // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
+  if (revSheet && revBlocks.length > 0) {
+    const revVals = revSheet.getDataRange().getValues();
+    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    const rCodeCol = revSub.indexOf("STORE CODE");
+    const rRetCol = revSub.indexOf("RETAILER");
+    const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
+    const rRegCol = revSub.indexOf("REGION");
+
+    if (rCodeCol !== -1) {
+      for (let r = 3; r < revVals.length; r++) {
+        const row = revVals[r];
+        const code = String(row[rCodeCol] || "").trim().toUpperCase();
+        const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
+        if (!code || isSubtotal(code, sName)) continue;
+        const chain = rRetCol !== -1 ? String(row[rRetCol] || "").trim().toUpperCase() : "";
+        const region = rRegCol !== -1 ? String(row[rRegCol] || "").trim() : "";
+        const owner = _defaultTrainerForRegion(region);
+
+        revBlocks.forEach(function(blk) {
+          if (blk.isoWeek === detectedWeek) return;
+          const sc = blk.startCol;
+          rows.push({
+            storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
+            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
+            daysReported: 7, owner: owner
+          });
+        });
+      }
+    }
+  }
+
+  return { rows: rows, detectedYear: detectedYear, detectedWeek: detectedWeek, daysReported: daysReported, storesMeta: storesMeta };
+}
+
+function syncSalesFromGoogleSheet(req, session) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    const providedId = _extractSpreadsheetId((req && (req.sheetUrl || req.spreadsheetId)) || "");
+    const ssId = providedId || props.getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+    if (!ssId) {
+      return { status: "error", message: "No hay Google Sheet semanal configurado. Pega el enlace primero." };
+    }
+    if (providedId && (!req || req.saveAsDefault !== false)) {
+      props.setProperty("SALES_SOURCE_SS_ID", providedId);
+    }
+
+    const sourceSs = SpreadsheetApp.openById(ssId);
+    const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
+    if (!extracted.rows || extracted.rows.length === 0) {
+      throw new Error("No se extrajeron filas válidas del Google Sheet.");
+    }
+
+    const importRes = importSalesSnapshot({
+      sourceSheet: "GOOGLE_SHEET_W" + extracted.detectedWeek,
+      rows: extracted.rows
+    }, session);
+    if (importRes.status !== "success") return importRes;
+
+    // Seed pending entries in STORE_MASTER_MAP only for brand-new store codes
+    const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    const mapHeaders = ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"];
+    lock.waitLock(10000);
+    locked = true;
+    const mapSheet = _getOrCreateInsightSheet(targetSs, CONFIG.STORE_MAP_SHEET_NAME, mapHeaders);
+    const existingMap = mapSheet.getDataRange().getValues();
+    const knownCodes = {};
+    for (let i = 1; i < existingMap.length; i++) {
+      const k = String(existingMap[i][0] || "").trim().toUpperCase();
+      if (k) knownCodes[k] = true;
+    }
+    const nowIso = new Date().toISOString();
+    const newMapRows = [];
+    Object.keys(extracted.storesMeta).forEach(function(code) {
+      if (!knownCodes[code]) {
+        const m = extracted.storesMeta[code];
+        newMapRows.push([code, m.chain, m.excelName, "", m.region, m.cluster, m.owner, "pending", session.user, nowIso]);
+      }
+    });
+    if (newMapRows.length > 0) {
+      mapSheet.getRange(mapSheet.getLastRow() + 1, 1, newMapRows.length, mapHeaders.length).setValues(newMapRows);
+    }
+
+    const meta = {
+      at: nowIso,
+      year: extracted.detectedYear,
+      week: extracted.detectedWeek,
+      daysReported: extracted.daysReported,
+      rowsImported: extracted.rows.length,
+      newPendingStores: newMapRows.length
+    };
+    props.setProperty("SALES_LAST_SYNC_META", JSON.stringify(meta));
+    return { status: "success", audit: importRes.audit, meta: meta };
+  } catch (e) {
+    try {
+      const targetSs = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+      const logSheet = _getOrCreateInsightSheet(targetSs, CONFIG.INSIGHT_AUDIT_SHEET_NAME, ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"]);
+      logSheet.appendRow([new Date().toISOString(), "rollback", "GOOGLE_SHEET_SYNC", 0, 0, 0, 0, e.toString(), (session && session.user) || "SYSTEM"]);
+    } catch (logErr) {}
+    return { status: "error", code: "SYNC_ROLLBACK", message: "Sincronización cancelada; se conserva el último corte válido. Detalle: " + e.toString() };
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (err) {}
+      lock.releaseLock();
+    }
+  }
+}
+
+function runFridayRouteSync() {
+  const ssId = PropertiesService.getScriptProperties().getProperty("SALES_SOURCE_SS_ID") || CONFIG.SALES_SOURCE_SS_ID || "";
+  if (!ssId) return { status: "skipped", reason: "NO_SALES_SOURCE_CONFIGURED" };
+  return syncSalesFromGoogleSheet({ spreadsheetId: ssId }, { user: "AUTO_FRIDAY_TRIGGER", role: "Admin" });
 }
 

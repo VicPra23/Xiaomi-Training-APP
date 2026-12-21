@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbzUBKVV0WUQ-t_crXMr1PHXgGTsAZCXrhsCO9COy75Q7QlDhkkANyD49tP1m_BQz6HX/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxXS8aLAYIMuRJhraWygRIgT6dCyHQnVB4sn5uwNuPu4ZzyhAXRXWVQjB0Ngl5aoMO3xg/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -197,7 +197,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "54.3"
+    VERSION: "55.2"
 };
 
 const api = {
@@ -215,6 +215,7 @@ const api = {
     getMaterials: () => sendGet("getMaterials", {}, true),
     getMessages: (params) => sendGet("getMessages", params),
     getWeekly: (params) => sendGet("getWeekly", params),
+    getStoreInsightState: () => sendGet("getStoreInsightState"),
     
     saveReport: (data, photos, requestId) => sendPost("saveReport", { data, photos, requestId }),
     updateReport: (req) => sendPost("updateReport", req),
@@ -228,6 +229,10 @@ const api = {
     saveCalendarAssignment: (req) => sendPost("saveMatrixAssignment",req),
     saveAssignment: (req) => sendPost("saveAssignment", req),
     adminProcessSelection: (req) => sendPost("adminProcessSelection", req),
+    importSalesSnapshot: (req) => sendPost("importSalesSnapshot", req),
+    syncSalesFromGoogleSheet: (req) => sendPost("syncSalesFromGoogleSheet", req),
+    saveStoreEquivalence: (req) => sendPost("saveStoreEquivalence", req),
+    upsertInsightCase: (req) => sendPost("upsertInsightCase", req),
     deleteReport: (id) => sendPost("deleteReport", { id })
 };
 

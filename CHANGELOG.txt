@@ -1,6 +1,15 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 54.3
-Fecha: 02/12/2026
+Versión revisada: 55.2
+Fecha: 21/12/2026
+
+VERSIÓN 55.2
+- Automatización completa del Google Sheet semanal (`backend/Code.gs`, `src/views/Dashboard.js`): integrado el identificador del Google Sheet semanal directamente en `CONFIG.SALES_SOURCE_SS_ID` del backend Apps Script para que no requiera pegarse manualmente. Incluye sincronización inicial automática si `SALES_SNAPSHOTS` está vacío, refresco automático los viernes al abrir el módulo o mediante el trigger programado `runFridayRouteSync` (cada viernes a las 08:30), manteniendo el frontend público libre de IDs privados y datos reales.
+
+VERSIÓN 55.1
+- Sincronización semanal privada desde Google Sheets y preparación de ruta los viernes (`backend/Code.gs`, `src/services/api.js`, `src/services/storeInsightEngine.js`, `src/views/Dashboard.js`): añadida lectura directa de un Google Sheet semanal (`SO`, `Daily-ALL MODELS`, bloques `W49/W50/W51` por etiqueta en `REVENUE`, excluyendo `AM - WEEKLY`) cuyo ID se guarda únicamente en `ScriptProperties` privadas de Google Apps Script (`SALES_SOURCE_SS_ID`), trigger automático cada viernes a las 08:30 (`runFridayRouteSync`), modo de corte `Automático` / `Viernes (5 días: MM 73% / ECI 62%)` y botón «Preparar ruta del viernes» en el Dashboard.
+
+VERSIÓN 55.0
+- Xiaomi Store Insight (`src/services/storeInsightEngine.js`, `src/views/Dashboard.js`, `src/views/ReportForm.js`, `backend/Code.gs`): integrada la bandeja «Tiendas a revisar», tabla de equivalencias revisable por `Store Code`, detector de caída general de canal, ritmo diario calibrado por cadena (`MM` vs `ECI`, con fallback «Ritmo no calibrado»), gestión de caso único por `(storeCode, gama)` con cierre por conducta observable en revisita, comparativa de ruta semanal Antes/Después con enlace en borrador (`tentative: true`) a Calendario Xiaomi, y demo pública 100% sintética (`data/store_insight_pilot_synthetic.csv`) sin datos reales en el repositorio.
 
 VERSIÓN 54.3
 - Nuevas plataformas en el formulario de reporte (`src/views/ReportForm.js`): añadidas `JCP2CALL Sevilla` y `Foundever Murcia` en `Orange`, e `Ibermática Derio` en `Euskaltel`.

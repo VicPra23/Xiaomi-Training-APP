@@ -291,6 +291,139 @@ function renderDashboard(container) {
                   </section>
             </div>` : ''}
 
+            <section id="storeInsightSection" class="workspace-panel" style="margin-top: 2rem; margin-bottom: 2rem;" aria-label="Store Insight - Tiendas a revisar">
+                <div class="workspace-panel-heading" style="flex-wrap:wrap; gap:12px;">
+                    <div>
+                        <span class="page-eyebrow">Store Insight · Piloto Zona Centro</span>
+                        <h3 style="margin:0;">Tiendas a revisar y ruta sugerida</h3>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <span id="siModeBadge" style="font-size:0.75rem; padding:4px 10px; border-radius:999px; border:1px solid var(--border-main); background:var(--bg-main); font-weight:700;">Demo sintética · CSV</span>
+                        <button type="button" id="siFridayPrepBtn" class="btn-primary" style="font-size:0.75rem; padding:6px 10px; display:inline-flex; align-items:center; gap:6px;" title="Preparar ruta semanal del viernes con prioridad remoto / visita agendada">
+                            <i data-lucide="route" style="width:14px;"></i> Preparar ruta del viernes
+                        </button>
+                        <label for="siCsvUpload" class="btn-secondary" style="font-size:0.75rem; padding:6px 10px; cursor:pointer; margin:0; display:inline-flex; align-items:center; gap:6px;" title="Cargar CSV privado solo en memoria (no se sube a GitHub Pages)">
+                            <i data-lucide="upload" style="width:14px;"></i> Cargar CSV local
+                        </label>
+                        <input id="siCsvUpload" type="file" accept=".csv" style="display:none;">
+                    </div>
+                </div>
+
+                ${isAdmin ? `
+                <div id="siGoogleSheetBar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main); font-size:0.8rem;">
+                    <input id="siGoogleSheetUrl" type="url" class="form-control" placeholder="Opcional: pegar otro enlace solo si cambia el archivo" style="flex:1 1 260px; height:36px; font-size:0.8rem; margin:0;">
+                    <button type="button" id="siSyncSheetBtn" class="btn-primary" style="height:36px; font-size:0.75rem; padding:0 12px; white-space:nowrap;">Sincronizar ahora</button>
+                    <span id="siSyncMeta" style="font-size:0.75rem; color:var(--text-muted);">Conectado automáticamente · sync cada viernes 08:30</span>
+                </div>` : ''}
+
+                <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; border-bottom:1px solid var(--border-main); padding-bottom:10px;" role="tablist">
+                    <button type="button" class="btn-primary si-tab-btn" data-si-tab="inbox" style="font-size:0.8rem; padding:6px 12px;">1. Tiendas a revisar</button>
+                    <button type="button" class="btn-secondary si-tab-btn" data-si-tab="route" style="font-size:0.8rem; padding:6px 12px;">2. Ruta propuesta (Borrador)</button>
+                    <button type="button" class="btn-secondary si-tab-btn" data-si-tab="quality" style="font-size:0.8rem; padding:6px 12px;">3. Calidad y Equivalencias</button>
+                </div>
+
+                <div id="siTab-inbox" class="si-tab-panel">
+                    <div id="siChannelBanner" hidden style="margin-bottom:12px; padding:10px 14px; border-radius:12px; border:1px solid #ef4444; background:rgba(239,68,68,0.08); font-size:0.8rem;"></div>
+                    <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-bottom:14px;">
+                        <div class="form-group" style="margin:0; min-width:130px;">
+                            <label class="form-label" for="siChainFilter" style="font-size:0.7rem;">Cadena</label>
+                            <select id="siChainFilter" class="form-control" style="height:36px; font-size:0.8rem;">
+                                <option value="ALL">Todas</option>
+                                <option value="MM">MediaMarkt (MM)</option>
+                                <option value="ECI">El Corte Inglés (ECI)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0; min-width:220px;">
+                            <label class="form-label" for="siCutoffSelect" style="font-size:0.7rem;">Corte de ritmo comparable</label>
+                            <select id="siCutoffSelect" class="form-control" style="height:36px; font-size:0.8rem;">
+                                <option value="AUTO" selected>Automático según corte del Sheet</option>
+                                <option value="FRI">Corte Viernes — 5 días (MM 73% / ECI 62%)</option>
+                                <option value="THU">Corte Jueves — 4 días (MM 61% / ECI 48%)</option>
+                                <option value="FULL">Semana completa (L–D 100%)</option>
+                                <option value="UNCAL">Sin histórico (Ritmo no calibrado)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0; min-width:160px;">
+                            <label class="form-label" for="siStatusFilter" style="font-size:0.7rem;">Estado del caso</label>
+                            <select id="siStatusFilter" class="form-control" style="height:36px; font-size:0.8rem;">
+                                <option value="ALL">Todos</option>
+                                <option value="Acción formativa">Acción formativa</option>
+                                <option value="Validar con tienda">Validar con tienda</option>
+                                <option value="En seguimiento">En seguimiento</option>
+                                <option value="Escalado stock">Escalado stock</option>
+                                <option value="Cerrado">Cerrado</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="overflow-x:auto;">
+                        <table class="report-table" style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+                            <thead style="background:var(--bg-main);">
+                                <tr>
+                                    <th style="padding:10px; text-align:left;">Tienda</th>
+                                    <th style="padding:10px; text-align:left;">Motivo</th>
+                                    <th style="padding:10px; text-align:left;">Tendencia</th>
+                                    <th style="padding:10px; text-align:left;">Obj. Acum. / SO</th>
+                                    <th style="padding:10px; text-align:left;">Grupo comparable</th>
+                                    <th style="padding:10px; text-align:left;">Últ. form. / Próx. evento</th>
+                                    <th style="padding:10px; text-align:left;">Responsable y Acción</th>
+                                    <th style="padding:10px; text-align:right;">Gestión</th>
+                                </tr>
+                            </thead>
+                            <tbody id="siInboxBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div id="siTab-route" class="si-tab-panel" hidden>
+                    <div id="siRouteComparison" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-bottom:14px;"></div>
+                    <div id="siDraftRoutes" style="display:flex; flex-direction:column; gap:10px;"></div>
+                </div>
+
+                <div id="siTab-quality" class="si-tab-panel" hidden>
+                    <div id="siQualitySummary" style="margin-bottom:12px; padding:10px 14px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main); font-size:0.8rem;"></div>
+                    <div style="overflow-x:auto;">
+                        <table class="report-table" style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+                            <thead style="background:var(--bg-main);">
+                                <tr>
+                                    <th style="padding:8px; text-align:left;">Store Code</th>
+                                    <th style="padding:8px; text-align:left;">Nombre Excel</th>
+                                    <th style="padding:8px; text-align:left;">Alias Training APP</th>
+                                    <th style="padding:8px; text-align:left;">Estado</th>
+                                    <th style="padding:8px; text-align:right;">Revisión</th>
+                                </tr>
+                            </thead>
+                            <tbody id="siEquivBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <div id="siCaseModal" hidden style="position:fixed; inset:0; z-index:1200; background:rgba(0,0,0,0.55); display:none; align-items:center; justify-content:center; padding:16px;">
+                <div class="glass-card" style="max-width:480px; width:100%; padding:20px; border-radius:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <h4 id="siCaseModalTitle" style="margin:0;">Gestionar caso</h4>
+                        <button type="button" id="siCaseCloseBtn" class="btn-secondary" style="padding:4px 10px;">Cerrar</button>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px; font-size:0.85rem;">
+                        <div id="siCaseSignalInfo" style="padding:10px; border-radius:10px; background:var(--bg-main);"></div>
+                        <label class="form-label" for="siCaseCheck">Comprobación previa en tienda (stock / promo / exposición)</label>
+                        <select id="siCaseCheck" class="form-control">
+                            <option value="pending">Pendiente de validar con tienda</option>
+                            <option value="training_confirmed">Stock y exposición OK → Necesidad formativa confirmada</option>
+                            <option value="stock_issue">Rotura de stock / sin demo → Bloquear formación (escalar stock)</option>
+                        </select>
+                        <label class="form-label" for="siCaseAction">Acción realizada / planificada</label>
+                        <input id="siCaseAction" type="text" class="form-control" placeholder="Ej: Microformación 25m objeción precio X18">
+                        <label class="form-label" for="siCaseBehavior">Conducta observable en revisita (obligatoria para cerrar)</label>
+                        <input id="siCaseBehavior" type="text" class="form-control" placeholder="Ej: El equipo hace la demo sin ayuda">
+                        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+                            <button type="button" id="siCaseSaveFollowBtn" class="btn-secondary">Guardar «En seguimiento»</button>
+                            <button type="button" id="siCaseCloseCaseBtn" class="btn-primary">Cerrar caso</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div class="glass-card" style="padding: 0; overflow: hidden; border-radius: 32px;">
                 <div style="padding: 2rem 2.5rem 1.25rem; border-bottom: 1px solid var(--border-main);">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; margin-bottom: 1.5rem;">
@@ -1771,6 +1904,7 @@ function renderDashboard(container) {
         dashboardFiltersReady = true;
         loadStats();
         loadHistory();
+        initStoreInsightPanel();
     } catch(e) {
         console.error("Dashboard Render Error:", e);
         container.innerHTML = `<div class="glass-card" style="padding:40px; text-align:center;"><h3>Error al cargar el Dashboard</h3><p>${esc(e.message)}</p></div>`;
@@ -2121,4 +2255,350 @@ function showDashboardEmptyState(canvas, empty, message) {
     }
     status.textContent = message;
     status.hidden = !empty;
+}
+
+function initStoreInsightPanel() {
+    const section = document.getElementById('storeInsightSection');
+    const engine = window.StoreInsightEngine;
+    if (!section || !engine) return;
+
+    const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
+    let siState = {
+        mode: 'synthetic',
+        snapshots: [],
+        storeMap: [
+            { storeCode: 'DEMO-ECI-01', chain: 'ECI', excelName: 'ECI Centro Demo Norte', appAlias: 'ECI Centro Demo Norte', status: 'approved' },
+            { storeCode: 'DEMO-MM-01', chain: 'MM', excelName: 'MM Demo Sur A', appAlias: 'MM Demo Sur A', status: 'approved' },
+            { storeCode: 'DEMO-AMB-01', chain: 'MM', excelName: 'Media Demo Ambigua', appAlias: 'Pendiente revisión', status: 'ambiguous' }
+        ],
+        cases: [
+            { caseId: 'CASE-DEMO-ECI-01-X18_SERIES', storeCode: 'DEMO-ECI-01', gama: 'X18_SERIES', status: 'Acción formativa', contextCheck: 'training_confirmed', actionTaken: 'Microformación 25m objeción precio', observableBehavior: '' },
+            { caseId: 'CASE-DEMO-ECI-02-X18_SERIES', storeCode: 'DEMO-ECI-02', gama: 'X18_SERIES', status: 'En seguimiento', contextCheck: 'training_confirmed', actionTaken: 'Sesión impartida 12/12', observableBehavior: 'Pendiente verificar demo en revisita' },
+            { caseId: 'CASE-DEMO-MM-01-X18_SERIES', storeCode: 'DEMO-MM-01', gama: 'X18_SERIES', status: 'Escalado stock', contextCheck: 'stock_issue', actionTaken: 'Bloqueada visita por falta de stock/demo', observableBehavior: '' },
+            { caseId: 'CASE-DEMO-MM-02-X18_SERIES', storeCode: 'DEMO-MM-02', gama: 'X18_SERIES', status: 'Cerrado', contextCheck: 'training_confirmed', actionTaken: 'Refuerzo demo X18', observableBehavior: 'El equipo hace la demo sin ayuda' }
+        ],
+        completedReports: [
+            { storeCode: 'DEMO-ECI-01', fecha: '2026-11-12', contenidos: 'X18' },
+            { storeCode: 'DEMO-ECI-02', fecha: '2026-12-03', contenidos: 'RN17' },
+            { storeCode: 'DEMO-MM-02', fecha: '2026-11-28', contenidos: 'X18' }
+        ],
+        calendarEvents: [
+            { storeCode: 'DEMO-ECI-02', date: '2026-12-28', title: 'Seguimiento ECI Centro Demo Este', tentative: false, status: 'confirmed' }
+        ],
+        lastAudit: null,
+        selectedStoreCode: null
+    };
+
+    const renderAll = () => {
+        const modeBadge = document.getElementById('siModeBadge');
+        if (modeBadge) {
+            modeBadge.textContent = siState.mode === 'private' ? 'Datos privados (sesión)' : 'Demo sintética · CSV';
+        }
+        const cutoff = document.getElementById('siCutoffSelect')?.value || 'AUTO';
+        const chainFilter = document.getElementById('siChainFilter')?.value || 'ALL';
+        const statusFilter = document.getElementById('siStatusFilter')?.value || 'ALL';
+
+        const evalCfg = {
+            focusGama: 'X18_SERIES',
+            daysReported: cutoff === 'AUTO' ? null : (cutoff === 'FULL' ? 7 : (cutoff === 'FRI' ? 5 : 4)),
+            hasComparableHistory: cutoff !== 'UNCAL'
+        };
+        const result = engine.evaluateStoreInsights({
+            snapshots: siState.snapshots,
+            storeMap: siState.storeMap,
+            cases: siState.cases,
+            completedReports: siState.completedReports,
+            calendarEvents: siState.calendarEvents,
+            config: evalCfg
+        });
+
+        window._approvedStoreEquivalences = siState.storeMap.filter(m => m.status === 'approved');
+
+        const banner = document.getElementById('siChannelBanner');
+        if (banner) {
+            if (result.channelReviews.length > 0) {
+                banner.hidden = false;
+                banner.innerHTML = result.channelReviews.map(cr => `<strong>Revisión de Canal activa:</strong> ${esc(cr.recommendation)}`).join('<br>');
+            } else {
+                banner.hidden = true;
+            }
+        }
+
+        const filteredRows = result.rows.filter(r =>
+            (chainFilter === 'ALL' || r.chain === chainFilter) &&
+            (statusFilter === 'ALL' || r.status === statusFilter)
+        );
+
+        const tbody = document.getElementById('siInboxBody');
+        if (tbody) {
+            if (filteredRows.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" style="padding:16px; text-align:center; color:var(--text-muted);">Sin tiendas que coincidan con el filtro actual.</td></tr>';
+            } else {
+                tbody.innerHTML = filteredRows.map(r => `
+                    <tr style="border-bottom:1px solid var(--border-main);">
+                        <td style="padding:10px; vertical-align:top;">
+                            <strong>${esc(r.storeName)}</strong>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">${esc(r.storeCode)} · ${esc(r.chain)} · ${esc(r.cluster)}</div>
+                        </td>
+                        <td style="padding:10px; vertical-align:top; max-width:220px;">
+                            <div>${esc(r.reason)}</div>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">${esc(r.paceLabel)}</div>
+                        </td>
+                        <td style="padding:10px; vertical-align:top; white-space:nowrap;">${esc(r.trend)}</td>
+                        <td style="padding:10px; vertical-align:top; white-space:nowrap;">
+                            <div>All: <strong>${esc(r.actualAllSellOut ?? 'N/D')}</strong> / ${esc(r.expectedAllTarget ?? 'N/D')}</div>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">X18: ${esc(r.focusSellOut ?? 'N/D')} / ${esc(r.focusTarget ?? 'N/D')}</div>
+                        </td>
+                        <td style="padding:10px; vertical-align:top; color:var(--text-muted);">${esc(r.peerGroup)}</td>
+                        <td style="padding:10px; vertical-align:top;">
+                            <div>Últ: ${esc(r.lastTraining)}</div>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">Próx: ${esc(r.nextPlanned)}</div>
+                        </td>
+                        <td style="padding:10px; vertical-align:top;">
+                            <span style="display:inline-block; padding:2px 8px; border-radius:999px; font-weight:700; font-size:0.7rem; border:1px solid var(--border-main); margin-bottom:4px;">${esc(r.status)}</span>
+                            <div style="font-size:0.75rem; color:var(--text-muted);">${esc(r.owner || 'Sin asignar')} · ${esc(r.nextAction)}</div>
+                        </td>
+                        <td style="padding:10px; vertical-align:top; text-align:right; white-space:nowrap;">
+                            <button type="button" class="btn-secondary si-manage-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:4px 8px; margin-bottom:4px;">Gestionar caso</button><br>
+                            <button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:4px 8px;">Proponer apoyo en ruta</button>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        const routePlan = engine.buildWeeklyRouteProposal({
+            inboxRows: result.rows,
+            existingAgenda: siState.calendarEvents
+        });
+        const compEl = document.getElementById('siRouteComparison');
+        if (compEl) {
+            compEl.innerHTML = `
+                <div style="padding:12px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main);">
+                    <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Antes (Agenda actual)</div>
+                    <div style="margin-top:6px; font-size:0.85rem;">Visitas agendadas: <strong>${routePlan.beforeSummary.scheduledVisits}</strong> · Prioritarias cubiertas: <strong>${routePlan.beforeSummary.priorityCoveredBefore}</strong></div>
+                </div>
+                <div style="padding:12px; border-radius:12px; border:1px solid var(--xiaomi-orange); background:var(--bg-main);">
+                    <div style="font-size:0.7rem; color:var(--xiaomi-orange); text-transform:uppercase; font-weight:700;">Después (Ruta propuesta en borrador)</div>
+                    <div style="margin-top:6px; font-size:0.85rem;">Remoto: <strong>${routePlan.afterSummary.remoteCount}</strong> · Aprovechadas: <strong>${routePlan.afterSummary.leveragedCount}</strong> · Nuevas paradas: <strong>${routePlan.afterSummary.addedStopsCount}</strong></div>
+                    <div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;">${esc(routePlan.afterSummary.travelNote)}</div>
+                </div>
+            `;
+        }
+        const draftsEl = document.getElementById('siDraftRoutes');
+        if (draftsEl) {
+            draftsEl.innerHTML = routePlan.drafts.length === 0
+                ? '<div style="padding:12px; color:var(--text-muted);">No hay borradores propuestos para este corte.</div>'
+                : routePlan.drafts.map(d => `
+                    <div style="padding:12px; border-radius:12px; border:1px solid var(--border-main); display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center;">
+                        <div style="font-size:0.8rem;">
+                            <div><span style="font-weight:700; color:var(--xiaomi-orange);">[TENTATIVA · BORRADOR]</span> <strong>${esc(d.storeName)}</strong> (${esc(d.cluster)})</div>
+                            <div style="margin-top:4px;"><strong>Modalidad:</strong> ${esc(d.modality)} · <strong>Duración:</strong> ${esc(d.durationMin)} min · <strong>Revisita:</strong> ${esc(d.reviewDate)}</div>
+                            <div style="color:var(--text-muted); margin-top:2px;"><strong>Motivo:</strong> ${esc(d.reason)} · <strong>Material:</strong> ${esc(d.material)}</div>
+                        </div>
+                        <a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.75rem; padding:6px 12px; text-decoration:none;">Confirmar borrador en Calendario</a>
+                    </div>
+                `).join('');
+        }
+
+        const qEl = document.getElementById('siQualitySummary');
+        if (qEl) {
+            const a = siState.lastAudit || { inserted: siState.snapshots.length, updated: 0, skippedSubtotals: 0, formulaErrors: 0 };
+            qEl.innerHTML = `<strong>Último corte en memoria:</strong> ${siState.snapshots.length} registros · Insertados: ${a.inserted} · Actualizados (idempotente): ${a.updated} · Subtotales filtrados: ${a.skippedSubtotals} · Errores fórmula bloqueados: ${a.formulaErrors}`;
+        }
+        const eqBody = document.getElementById('siEquivBody');
+        if (eqBody) {
+            eqBody.innerHTML = siState.storeMap.map((m, i) => `
+                <tr style="border-bottom:1px solid var(--border-main);">
+                    <td style="padding:8px;">${esc(m.storeCode)}</td>
+                    <td style="padding:8px;">${esc(m.excelName)}</td>
+                    <td style="padding:8px;">${esc(m.appAlias)}</td>
+                    <td style="padding:8px;"><strong>${esc(m.status)}</strong></td>
+                    <td style="padding:8px; text-align:right; white-space:nowrap;">
+                        <button type="button" class="btn-secondary si-eq-btn" data-idx="${i}" data-status="approved" style="font-size:0.7rem; padding:3px 8px;">Aprobar</button>
+                        <button type="button" class="btn-secondary si-eq-btn" data-idx="${i}" data-status="ambiguous" style="font-size:0.7rem; padding:3px 8px;">Bloquear</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+    };
+
+    section.querySelectorAll('.si-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tab = btn.dataset.siTab;
+            section.querySelectorAll('.si-tab-panel').forEach(p => { p.hidden = true; });
+            const targetPanel = document.getElementById('siTab-' + tab);
+            if (targetPanel) targetPanel.hidden = false;
+            section.querySelectorAll('.si-tab-btn').forEach(b => {
+                b.className = b.dataset.siTab === tab ? 'btn-primary si-tab-btn' : 'btn-secondary si-tab-btn';
+            });
+        });
+    });
+
+    ['siChainFilter', 'siCutoffSelect', 'siStatusFilter'].forEach(id => {
+        document.getElementById(id)?.addEventListener('change', renderAll);
+    });
+
+    section.addEventListener('click', async e => {
+        const manageBtn = e.target.closest('.si-manage-btn');
+        if (manageBtn) {
+            const code = manageBtn.dataset.code;
+            siState.selectedStoreCode = code;
+            const modal = document.getElementById('siCaseModal');
+            const existing = siState.cases.find(c => c.storeCode === code && c.gama === 'X18_SERIES') || {};
+            document.getElementById('siCaseModalTitle').textContent = `Caso único: ${code} (X18_SERIES)`;
+            document.getElementById('siCaseSignalInfo').textContent = `Estado actual: ${existing.status || 'Validar con tienda'}`;
+            document.getElementById('siCaseCheck').value = existing.contextCheck || 'pending';
+            document.getElementById('siCaseAction').value = existing.actionTaken || '';
+            document.getElementById('siCaseBehavior').value = existing.observableBehavior || '';
+            if (modal) { modal.hidden = false; modal.style.display = 'flex'; }
+            return;
+        }
+        const routeBtn = e.target.closest('.si-route-btn');
+        if (routeBtn) {
+            section.querySelector('.si-tab-btn[data-si-tab="route"]')?.click();
+            return;
+        }
+        const eqBtn = e.target.closest('.si-eq-btn');
+        if (eqBtn) {
+            const idx = Number(eqBtn.dataset.idx);
+            const item = siState.storeMap[idx];
+            if (item) {
+                item.status = eqBtn.dataset.status;
+                if (siState.mode === 'private' && window.api?.saveStoreEquivalence) {
+                    try { await window.api.saveStoreEquivalence(item); } catch (_) {}
+                }
+                renderAll();
+            }
+        }
+    });
+
+    const closeCaseModal = () => {
+        const modal = document.getElementById('siCaseModal');
+        if (modal) { modal.hidden = true; modal.style.display = 'none'; }
+    };
+    document.getElementById('siCaseCloseBtn')?.addEventListener('click', closeCaseModal);
+
+    const saveCaseUpdate = async (targetStatus) => {
+        const code = siState.selectedStoreCode;
+        if (!code) return;
+        const contextCheck = document.getElementById('siCaseCheck').value;
+        const actionTaken = document.getElementById('siCaseAction').value.trim();
+        const observableBehavior = document.getElementById('siCaseBehavior').value.trim();
+        const computedStatus = targetStatus === 'Cerrado'
+            ? 'Cerrado'
+            : (contextCheck === 'stock_issue' ? 'Escalado stock' : (contextCheck === 'training_confirmed' ? 'Acción formativa' : 'En seguimiento'));
+        try {
+            siState.cases = engine.upsertInsightCase(siState.cases, {
+                storeCode: code,
+                gama: 'X18_SERIES',
+                status: computedStatus,
+                contextCheck,
+                actionTaken,
+                observableBehavior
+            });
+            if (siState.mode === 'private' && window.api?.upsertInsightCase) {
+                await window.api.upsertInsightCase({ storeCode: code, gama: 'X18_SERIES', status: computedStatus, contextCheck, actionTaken, observableBehavior });
+            }
+            closeCaseModal();
+            renderAll();
+        } catch (err) {
+            if (window.showToast) window.showToast('Revisita requerida', 'Para cerrar un caso registra una conducta observable (ej: el equipo hace la demo sin ayuda).');
+        }
+    };
+    document.getElementById('siCaseSaveFollowBtn')?.addEventListener('click', () => saveCaseUpdate('En seguimiento'));
+    document.getElementById('siCaseCloseCaseBtn')?.addEventListener('click', () => saveCaseUpdate('Cerrado'));
+
+    document.getElementById('siCsvUpload')?.addEventListener('change', async e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const rows = engine.parseSalesCsv(text);
+            const batch = engine.importSalesBatch({ snapshots: siState.snapshots }, { sourceSheet: file.name, rows });
+            if (batch.status === 'ok') {
+                siState.mode = 'private';
+                siState.snapshots = batch.snapshots;
+                siState.lastAudit = batch.audit;
+                renderAll();
+                if (window.showToast) window.showToast('CSV importado en memoria', `Insertados: ${batch.audit.inserted}, actualizados: ${batch.audit.updated}.`);
+            }
+        } catch (err) {
+            if (window.showToast) window.showToast('Error CSV', 'El archivo no cumple el esquema esperado; se mantiene el último corte válido.');
+        }
+    });
+
+    document.getElementById('siFridayPrepBtn')?.addEventListener('click', () => {
+        const cutoffSel = document.getElementById('siCutoffSelect');
+        if (cutoffSel) cutoffSel.value = 'FRI';
+        renderAll();
+        section.querySelector('.si-tab-btn[data-si-tab="route"]')?.click();
+    });
+
+    document.getElementById('siSyncSheetBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('siSyncSheetBtn');
+        const urlInput = document.getElementById('siGoogleSheetUrl');
+        const metaEl = document.getElementById('siSyncMeta');
+        const sheetUrl = (urlInput?.value || '').trim();
+        if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
+        try {
+            const res = await window.api.syncSalesFromGoogleSheet({ sheetUrl, saveAsDefault: true });
+            if (res && res.status === 'success') {
+                const remote = await window.api.getStoreInsightState();
+                if (remote && remote.status === 'success') {
+                    siState.mode = 'private';
+                    if (Array.isArray(remote.snapshots)) siState.snapshots = remote.snapshots;
+                    if (Array.isArray(remote.storeMap) && remote.storeMap.length > 0) siState.storeMap = remote.storeMap;
+                    if (Array.isArray(remote.cases)) siState.cases = remote.cases;
+                    if (Array.isArray(remote.completedReports)) siState.completedReports = remote.completedReports;
+                    siState.lastAudit = res.audit || null;
+                }
+                if (metaEl && res.meta) {
+                    metaEl.textContent = `W${res.meta.week} (${res.meta.daysReported} días) · ${res.meta.rowsImported} filas`;
+                }
+                if (urlInput) urlInput.value = '';
+                renderAll();
+                if (window.showToast) window.showToast('Google Sheet sincronizado', `Corte W${res.meta?.week || ''} (${res.meta?.daysReported || 7} días) actualizado sin duplicados.`);
+            } else {
+                if (window.showToast) window.showToast('Error al sincronizar', res?.message || 'Se mantiene el último corte válido.');
+            }
+        } catch (err) {
+            if (window.showToast) window.showToast('Error de conexión', err.message || 'No se pudo sincronizar el Google Sheet.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar ahora'; }
+        }
+    });
+
+    (async () => {
+        try {
+            if (window.api?.getStoreInsightState) {
+                const remote = await window.api.getStoreInsightState();
+                const metaEl = document.getElementById('siSyncMeta');
+                if (metaEl && remote?.lastSyncMeta) {
+                    metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported} días) · Auto viernes 08:30`;
+                } else if (metaEl && remote?.sourceConfigured) {
+                    metaEl.textContent = 'Conectado automáticamente · sync cada viernes 08:30';
+                }
+                if (remote && remote.status === 'success' && Array.isArray(remote.snapshots) && remote.snapshots.length > 0) {
+                    siState.mode = 'private';
+                    siState.snapshots = remote.snapshots;
+                    if (Array.isArray(remote.storeMap) && remote.storeMap.length > 0) siState.storeMap = remote.storeMap;
+                    if (Array.isArray(remote.cases) && remote.cases.length > 0) siState.cases = remote.cases;
+                    if (Array.isArray(remote.completedReports)) siState.completedReports = remote.completedReports;
+                    renderAll();
+                    return;
+                }
+            }
+        } catch (_) {}
+        try {
+            const res = await fetch('./data/store_insight_pilot_synthetic.csv', { cache: 'no-store' });
+            if (res.ok) {
+                const csv = await res.text();
+                const batch = engine.importSalesBatch({ snapshots: [] }, { sourceSheet: 'DEMO_SYNTHETIC', rows: engine.parseSalesCsv(csv) });
+                siState.snapshots = batch.snapshots;
+                siState.lastAudit = batch.audit;
+            }
+        } catch (_) {}
+        renderAll();
+    })();
 }
