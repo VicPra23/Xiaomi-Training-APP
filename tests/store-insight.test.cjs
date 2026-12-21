@@ -284,3 +284,58 @@ test('V55.4: normalizeCalendarMemberId maps trainer aliases and isolates each tr
     assert.equal(route.beforeSummary.scheduledVisits, 1, 'Must only count TM1 events, not TL1 events');
     assert.equal(route.beforeSummary.trainerEvents[0].memberId, 'TM1');
 });
+
+test('V55.5: initStoreInsightPanel mounts without ReferenceError for Admin and Trainer sessions', () => {
+    const vm = require('node:vm');
+    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+
+    // Verify esc is declared before try { in renderDashboard
+    const tryIdx = dashCode.indexOf('try {');
+    const escIdx = dashCode.indexOf('const esc = value =>');
+    assert.ok(escIdx > 0 && escIdx < tryIdx, 'esc must be declared outside try block in renderDashboard');
+
+    const makeEl = (id) => ({
+        id,
+        value: id === 'siCutoffSelect' ? 'AUTO' : 'ALL',
+        hidden: false,
+        innerHTML: '',
+        textContent: '',
+        style: {},
+        options: [{ value: 'ALL', text: 'Todos' }, { value: 'TM1', text: 'TM1' }],
+        dataset: {},
+        listeners: {},
+        addEventListener(ev, fn) { this.listeners[ev] = fn; },
+        appendChild(opt) { this.options.push(opt); },
+        querySelectorAll() { return []; },
+        querySelector() { return null; },
+        scrollIntoView() {}
+    });
+
+    const runMount = (sessionObj, ctxArg) => {
+        const els = new Map();
+        const getEl = (id) => {
+            if (!els.has(id)) els.set(id, makeEl(id));
+            return els.get(id);
+        };
+        const sandbox = {
+            window: { StoreInsightEngine: engine, escapeHTML: s => String(s ?? ''), location: { hash: '#dashboard' }, addEventListener: () => {} },
+            document: {
+                getElementById: (id) => getEl(id),
+                createElement: () => makeEl('dyn')
+            },
+            getSessionData: () => sessionObj,
+            fetch: async () => ({ ok: false }),
+            console, setTimeout, clearTimeout, URLSearchParams, Date, Array, Object, Set, Map, Number, String, Boolean, JSON, Math
+        };
+        vm.createContext(sandbox);
+        vm.runInContext(dashCode, sandbox);
+        sandbox.initStoreInsightPanel(ctxArg);
+        return els;
+    };
+
+    const adminEls = runMount({ user: 'Training Manager', role: 'Admin' }, { isAdmin: true, currentUser: 'Training Manager' });
+    assert.equal(adminEls.get('siTrainerFilter').value, 'ALL');
+
+    const trainerEls = runMount({ user: 'TM', role: 'User' }, { isAdmin: false, currentUser: 'TM' });
+    assert.equal(trainerEls.get('siTrainerFilter').value, 'TM1');
+});

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'xiaomi-trainer-v55.4';
+const CACHE_NAME = 'xiaomi-trainer-v55.5';
 
 
 const APP_SHELL = [

@@ -1,6 +1,9 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.4
+Versión revisada: 55.5
 Fecha: 21/12/2026
+
+VERSIÓN 55.5
+- Corrección de arranque del Dashboard (`src/views/Dashboard.js`): pasados `isAdmin` y `currentUser` explícitamente a `initStoreInsightPanel(ctx)` (evitando `ReferenceError: isAdmin is not defined` al montar `#dashboard`) y movida la declaración de `esc` fuera del bloque `try` de `renderDashboard`. Añadida prueba de montaje en vivo en `tests/store-insight.test.cjs`.
 
 VERSIÓN 55.4
 - Conexión completa por formador con Calendario Xiaomi (`https://vicpra23.github.io/Calendario-Xiaomi/`):

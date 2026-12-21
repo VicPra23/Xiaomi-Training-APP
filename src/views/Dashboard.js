@@ -11,10 +11,10 @@ function renderDashboard(container) {
         clearTimeout(statsTimer); clearTimeout(historyTimer);
         window.destroyDashboardCharts?.();
     };
+    const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
     try {
         const scheduleStats = () => { if (dashboardFiltersReady && active()) loadStats(); };
         const scheduleHistory = () => { if (dashboardFiltersReady && active() && !window.isUpdatingHistoryFilters) loadHistory(); };
-        const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
         let session = getSessionData();
         const role = session ? session.role : 'User';
         const currentUser = session ? session.user : 'Desconocido';
@@ -1928,7 +1928,7 @@ function renderDashboard(container) {
         dashboardFiltersReady = true;
         loadStats();
         loadHistory();
-        initStoreInsightPanel();
+        initStoreInsightPanel({ isAdmin, currentUser });
     } catch(e) {
         console.error("Dashboard Render Error:", e);
         container.innerHTML = `<div class="glass-card" style="padding:40px; text-align:center;"><h3>Error al cargar el Dashboard</h3><p>${esc(e.message)}</p></div>`;
@@ -2281,11 +2281,14 @@ function showDashboardEmptyState(canvas, empty, message) {
     status.hidden = !empty;
 }
 
-function initStoreInsightPanel() {
+function initStoreInsightPanel(ctx = {}) {
     const section = document.getElementById('storeInsightSection');
     const engine = window.StoreInsightEngine;
     if (!section || !engine) return;
 
+    const sess = typeof getSessionData === 'function' ? getSessionData() : null;
+    const isAdmin = ctx.isAdmin !== undefined ? Boolean(ctx.isAdmin) : (sess?.role === 'Admin');
+    const currentUser = ctx.currentUser !== undefined ? ctx.currentUser : (sess?.user || '');
     const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
     document.getElementById('btnJumpStoreInsight')?.addEventListener('click', () => {
         section.scrollIntoView({ behavior: 'smooth', block: 'start' });
