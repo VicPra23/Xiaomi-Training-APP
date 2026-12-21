@@ -20,6 +20,20 @@
         return String(raw).trim().toUpperCase();
     }
 
+    function normalizeCalendarMemberId(raw) {
+        const s = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        if (!s) return '';
+        const up = s.toUpperCase();
+        if (up === 'TM' || up === 'TM1' || up === 'TOMAS') return 'TM1';
+        if (up === 'TL' || up === 'TL1' || up.includes('FRANCISCO') || up.includes('JAVIER')) return 'TL1';
+        if (up === 'TB' || up === 'TB1' || up.includes('CARLES')) return 'TB1';
+        if (up === 'TS' || up === 'TS1' || up.includes('FABIO')) return 'TS1';
+        if (up === 'TN' || up === 'TN1' || up.includes('HAMZA')) return 'TN1';
+        if (up === 'DAVID') return 'David';
+        if (up === 'COORD' || up === 'VICTOR' || up === 'TRAINING COORDINATOR' || up === 'TRAINING MANAGER') return 'COORD';
+        return s;
+    }
+
     function extractSpreadsheetId(input) {
         const s = String(input || '').trim();
         if (!s) return '';
@@ -199,6 +213,9 @@
             }
             seenInBatch.add(key);
 
+            const parsedDays = parseNullableNumber(raw.daysReported);
+            const validDays = (parsedDays !== null && parsedDays >= 1 && parsedDays <= 7) ? Math.round(parsedDays) : null;
+
             const normalized = {
                 key,
                 storeCode: code,
@@ -211,7 +228,7 @@
                 gama,
                 target,
                 sellOut,
-                daysReported: Number.isFinite(Number(raw.daysReported)) ? Number(raw.daysReported) : 7,
+                daysReported: validDays,
                 owner: String(raw.owner || '').trim()
             };
 
@@ -278,23 +295,62 @@
         return { realizada, planificada, borrador, cancelada };
     }
 
+    function isoWeekMondayUTC(isoYear, isoWeek) {
+        const y = Number(isoYear);
+        const w = Number(isoWeek);
+        const jan4 = new Date(Date.UTC(y, 0, 4, 12, 0, 0));
+        const dow = jan4.getUTCDay() || 7;
+        const week1Mon = new Date(jan4.getTime() - ((dow - 1) * 86400000));
+        return new Date(week1Mon.getTime() + ((w - 1) * 7 * 86400000));
+    }
+
+    function isoWeekSerial(isoYear, isoWeek) {
+        return Math.round(isoWeekMondayUTC(isoYear, isoWeek).getTime() / 604800000);
+    }
+
+    function compareIsoCut(a, b) {
+        return (Number(a.isoYear) - Number(b.isoYear)) || (Number(a.isoWeek) - Number(b.isoWeek));
+    }
+
+    function toIsoDateUTC(date) {
+        return date.toISOString().slice(0, 10);
+    }
+
+    function nextBusinessDate(baseDate, offsetDays, blockedDatesSet) {
+        const d = new Date(baseDate.getTime() + (offsetDays * 86400000));
+        for (let guard = 0; guard < 30; guard++) {
+            const dow = d.getUTCDay();
+            const iso = toIsoDateUTC(d);
+            if (dow !== 0 && dow !== 6 && !(blockedDatesSet && blockedDatesSet.has(iso))) {
+                return iso;
+            }
+            d.setUTCDate(d.getUTCDate() + 1);
+        }
+        return toIsoDateUTC(d);
+    }
+
     function computeExpectedTarget(weeklyTarget, chain, daysReported, hasComparableHistory) {
         if (weeklyTarget === null || weeklyTarget === undefined || !Number.isFinite(Number(weeklyTarget))) {
-            return { expectedTarget: null, paceCalibrated: false, paceLabel: 'Sin objetivo' };
+            return { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Sin objetivo' };
         }
         const tgt = Number(weeklyTarget);
-        const days = Number.isFinite(Number(daysReported)) ? Math.max(1, Math.min(7, Number(daysReported))) : 7;
+        const rawDays = (daysReported === null || daysReported === undefined || daysReported === '') ? NaN : Number(daysReported);
+        if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 7) {
+            return { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Corte sin confirmar' };
+        }
+        const days = Math.round(rawDays);
         if (days >= 7) {
-            return { expectedTarget: tgt, paceCalibrated: true, paceLabel: 'Semana completa (100%)' };
+            return { expectedTarget: tgt, paceCalibrated: true, cutConfirmed: true, paceLabel: 'Semana completa (100%)' };
         }
         const weights = CHAIN_DAILY_WEIGHTS[String(chain || '').trim().toUpperCase()];
         if (!hasComparableHistory || !weights) {
-            return { expectedTarget: null, paceCalibrated: false, paceLabel: 'Ritmo no calibrado' };
+            return { expectedTarget: null, paceCalibrated: false, cutConfirmed: true, paceLabel: 'Ritmo no calibrado' };
         }
         const share = weights.slice(0, days).reduce((acc, w) => acc + w, 0);
         return {
             expectedTarget: Math.round(tgt * share * 10) / 10,
             paceCalibrated: true,
+            cutConfirmed: true,
             paceLabel: `Ritmo ${String(chain).toUpperCase()} día ${days} (${Math.round(share * 100)}%)`
         };
     }
@@ -357,23 +413,59 @@
             byStore.get(code).push(s);
         });
 
-        // First pass: compute store metrics for focusGama + ALL_MODELS
+        // First pass: compute store metrics for focusGama + ALL_MODELS ordered by ISO year + week
+        const countRecentBelowCuts = (cuts, minTarget, alertThreshold, maxGapWeeks) => {
+            let streak = 0;
+            let prevSerial = null;
+            for (let i = cuts.length - 1; i >= 0; i--) {
+                const entry = cuts[i];
+                const serial = isoWeekSerial(entry.row.isoYear, entry.row.isoWeek);
+                if (prevSerial !== null && (prevSerial - serial) > maxGapWeeks) break;
+                const exp = entry.pace.expectedTarget;
+                const comparable = entry.pace.cutConfirmed && entry.pace.paceCalibrated && exp !== null && exp > 0
+                    && entry.row.target !== null && entry.row.target >= minTarget && entry.row.sellOut !== null;
+                if (!comparable) break;
+                if ((entry.row.sellOut / exp) < alertThreshold) {
+                    streak++;
+                    prevSerial = serial;
+                } else {
+                    break;
+                }
+            }
+            return streak;
+        };
+
         const rawEval = [];
         byStore.forEach((rows, code) => {
-            const focusRows = rows.filter(r => r.gama === cfg.focusGama).sort((a, b) => a.isoWeek - b.isoWeek);
-            const allRows = rows.filter(r => r.gama === 'ALL_MODELS').sort((a, b) => a.isoWeek - b.isoWeek);
+            const focusRows = rows.filter(r => r.gama === cfg.focusGama).sort(compareIsoCut);
+            const allRows = rows.filter(r => r.gama === 'ALL_MODELS').sort(compareIsoCut);
             const latestFocus = focusRows[focusRows.length - 1] || null;
             const latestAll = allRows[allRows.length - 1] || null;
             const meta = latestFocus || latestAll;
             if (!meta) return;
 
-            const days = cfg.daysReported !== null ? cfg.daysReported : (meta.daysReported || 7);
-            const paceAll = latestAll ? computeExpectedTarget(latestAll.target, meta.chain, days, cfg.hasComparableHistory) : { expectedTarget: null, paceCalibrated: false, paceLabel: 'Sin datos' };
-            const paceFocus = latestFocus ? computeExpectedTarget(latestFocus.target, meta.chain, days, cfg.hasComparableHistory) : { expectedTarget: null, paceCalibrated: false, paceLabel: 'Sin datos' };
+            const enrichCuts = (list) => list.map((r, idx) => {
+                const isLatest = idx === list.length - 1;
+                const rowDays = (isLatest && cfg.daysReported !== null) ? cfg.daysReported : r.daysReported;
+                const pace = computeExpectedTarget(r.target, r.chain || meta.chain, rowDays, cfg.hasComparableHistory);
+                return { row: r, pace };
+            });
 
-            const allTrend = allRows.map(r => (r.target && r.sellOut !== null) ? `${Math.round((r.sellOut / r.target) * 100)}%` : 'N/D').join(' → ');
-            const focusBelowCuts = focusRows.filter(r => r.target !== null && r.target >= cfg.minTarget && r.sellOut !== null && (r.sellOut / r.target) < cfg.alertThreshold).length;
-            const allBelowCuts = allRows.filter(r => r.target !== null && r.target >= cfg.minTarget && r.sellOut !== null && (r.sellOut / r.target) < cfg.alertThreshold).length;
+            const focusCuts = enrichCuts(focusRows);
+            const allCuts = enrichCuts(allRows);
+            const latestFocusEntry = focusCuts[focusCuts.length - 1] || null;
+            const latestAllEntry = allCuts[allCuts.length - 1] || null;
+
+            const paceAll = latestAllEntry ? latestAllEntry.pace : { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Sin datos' };
+            const paceFocus = latestFocusEntry ? latestFocusEntry.pace : { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Sin datos' };
+
+            const allTrend = allCuts.map(c => (c.pace.expectedTarget && c.row.sellOut !== null)
+                ? `${Math.round((c.row.sellOut / c.pace.expectedTarget) * 100)}%`
+                : 'N/D').join(' → ');
+            const focusBelowCuts = countRecentBelowCuts(focusCuts, cfg.minTarget, cfg.alertThreshold, 2);
+            const allBelowCuts = countRecentBelowCuts(allCuts, cfg.minTarget, cfg.alertThreshold, 2);
+            const focusOnTrack = Boolean(latestFocus && paceFocus.cutConfirmed && paceFocus.paceCalibrated && paceFocus.expectedTarget > 0 && latestFocus.sellOut !== null && (latestFocus.sellOut / paceFocus.expectedTarget) >= cfg.alertThreshold);
+            const allOnTrack = Boolean(latestAll && paceAll.cutConfirmed && paceAll.paceCalibrated && paceAll.expectedTarget > 0 && latestAll.sellOut !== null && (latestAll.sellOut / paceAll.expectedTarget) >= cfg.alertThreshold);
 
             const activeCase = cases.find(c => normalizeStoreCode(c.storeCode) === code && String(c.gama || '').toUpperCase() === cfg.focusGama && c.status !== 'Cerrado')
                 || cases.find(c => normalizeStoreCode(c.storeCode) === code && String(c.gama || '').toUpperCase() === cfg.focusGama)
@@ -400,24 +492,29 @@
                 paceFocus,
                 focusBelowCuts,
                 allBelowCuts,
+                focusOnTrack,
+                allOnTrack,
+                latestIsoYear: meta.isoYear,
+                latestIsoWeek: meta.isoWeek,
+                latestDaysReported: (cfg.daysReported !== null ? cfg.daysReported : meta.daysReported),
                 activeCase,
                 lastTraining,
                 nextPlanned
             });
         });
 
-        // Compute comparable peer group stats by (chain, region)
+        // Compute comparable peer group stats by (chain, region) using the same accumulated expected target
         const peerStats = {};
         rawEval.forEach(item => {
             const pk = `${item.chain}|${item.region}`;
-            if (!peerStats[pk]) peerStats[pk] = { allTgt: 0, allSo: 0, focusEligible: 0, focusDropping: 0 };
-            if (item.latestAll && item.latestAll.target !== null && item.latestAll.sellOut !== null) {
-                peerStats[pk].allTgt += item.latestAll.target;
+            if (!peerStats[pk]) peerStats[pk] = { allExp: 0, allSo: 0, focusEligible: 0, focusDropping: 0 };
+            if (item.latestAll && item.paceAll.cutConfirmed && item.paceAll.expectedTarget !== null && item.latestAll.sellOut !== null) {
+                peerStats[pk].allExp += item.paceAll.expectedTarget;
                 peerStats[pk].allSo += item.latestAll.sellOut;
             }
-            if (item.latestFocus && item.latestFocus.target !== null && item.latestFocus.target >= cfg.minTarget && item.latestFocus.sellOut !== null) {
+            if (item.latestFocus && item.paceFocus.cutConfirmed && item.paceFocus.paceCalibrated && item.paceFocus.expectedTarget > 0 && item.latestFocus.target !== null && item.latestFocus.target >= cfg.minTarget && item.latestFocus.sellOut !== null) {
                 peerStats[pk].focusEligible++;
-                if ((item.latestFocus.sellOut / item.latestFocus.target) < cfg.alertThreshold) {
+                if ((item.latestFocus.sellOut / item.paceFocus.expectedTarget) < cfg.alertThreshold) {
                     peerStats[pk].focusDropping++;
                 }
             }
@@ -443,12 +540,13 @@
         const rows = rawEval.map(item => {
             const pk = `${item.chain}|${item.region}`;
             const st = peerStats[pk];
-            const peerPct = st && st.allTgt > 0 ? Math.round((st.allSo / st.allTgt) * 100) : null;
+            const peerPct = st && st.allExp > 0 ? Math.round((st.allSo / st.allExp) * 100) : null;
             const peerGroupLabel = peerPct !== null ? `${item.region} ${item.chain} (${peerPct}%)` : `${item.region} ${item.chain}`;
 
             const focusTgt = item.latestFocus?.target;
             const focusSo = item.latestFocus?.sellOut;
             const activeCase = item.activeCase;
+            const activeCutPace = item.latestFocus ? item.paceFocus : item.paceAll;
 
             let status = 'Validar con tienda';
             let reason = 'Falta validar contexto en tienda (stock, promo/precio, exposición).';
@@ -474,33 +572,45 @@
                 nextAction = item.nextPlanned ? `Verificar conducta en visita (${item.nextPlanned.date})` : 'Revisita pendiente de conducta observable';
                 supportType = item.nextPlanned ? 'leverage' : 'none';
                 priorityRank = 3;
-            } else if (!item.paceAll.paceCalibrated) {
+            } else if (!activeCutPace.cutConfirmed) {
+                status = 'Validar con tienda';
+                reason = 'Corte sin confirmar (no se puede verificar cuántos días incluye el corte).';
+                nextAction = 'Confirmar días incluidos o esperar corte completo';
+                supportType = 'remote';
+                priorityRank = 3;
+            } else if (!activeCutPace.paceCalibrated) {
                 status = 'Validar con tienda';
                 reason = 'Ritmo no calibrado para corte parcial sin histórico comparable.';
                 nextAction = 'Esperar corte comparable o validar con tienda';
                 supportType = 'remote';
                 priorityRank = 3;
-            } else if (focusTgt === null || focusTgt === undefined || focusTgt < cfg.minTarget || focusSo === null) {
+            } else if (item.latestFocus && (focusTgt === null || focusTgt === undefined || focusTgt < cfg.minTarget || focusSo === null)) {
                 status = 'Validar con tienda';
                 reason = `Base pequeña o dato ausente en ${cfg.focusGama} (TGT=${focusTgt ?? 'N/D'} < mínimo ${cfg.minTarget}).`;
                 nextAction = 'No disparar alerta por %; validar solo si coincide en ruta';
                 supportType = 'none';
                 priorityRank = 4;
+            } else if (item.latestFocus ? item.focusOnTrack : item.allOnTrack) {
+                status = 'En seguimiento';
+                reason = `En ritmo respecto al objetivo acumulado (${item.latestFocus ? `${focusSo}/${item.paceFocus.expectedTarget}` : `${item.latestAll?.sellOut}/${item.paceAll.expectedTarget}`}).`;
+                nextAction = 'Sin desviación en el corte actual';
+                supportType = 'none';
+                priorityRank = 5;
             } else if (activeCase && activeCase.contextCheck === 'training_confirmed') {
                 status = 'Acción formativa';
-                reason = `${item.focusBelowCuts} corte(s) bajo ritmo en ${cfg.focusGama}; stock/expo OK y objeción comercial confirmada.`;
+                reason = `${item.focusBelowCuts || 1} corte(s) bajo ritmo acumulado; stock/expo OK y objeción comercial confirmada.`;
                 nextAction = item.nextPlanned ? `Aprovechar visita (${item.nextPlanned.date}) · demo X18` : 'Microformación / demo en ruta de zona';
                 supportType = item.nextPlanned ? 'leverage' : 'visit';
                 priorityRank = 1;
             } else if (item.focusBelowCuts >= cfg.requiredCuts || item.allBelowCuts >= cfg.requiredCuts) {
                 status = 'Validar con tienda';
-                reason = `${Math.max(item.focusBelowCuts, item.allBelowCuts)} cortes bajo objetivo; comprobar stock/promo/exposición antes de formar.`;
+                reason = `${Math.max(item.focusBelowCuts, item.allBelowCuts)} cortes recientes bajo objetivo acumulado; comprobar stock/promo/exposición antes de formar.`;
                 nextAction = 'Validar con tienda (10 min remoto)';
                 supportType = 'remote';
                 priorityRank = 2;
             } else {
                 status = 'En seguimiento';
-                reason = 'Desviación puntual sin persistencia de 2 cortes completos.';
+                reason = 'Desviación puntual sin persistencia de 2 cortes comparables.';
                 nextAction = 'Seguimiento pasivo hasta próximo corte';
                 supportType = 'none';
                 priorityRank = 4;
@@ -517,9 +627,14 @@
                 trend: item.allTrend || 'Sin histórico',
                 expectedAllTarget: item.paceAll.expectedTarget,
                 actualAllSellOut: item.latestAll?.sellOut ?? null,
-                paceLabel: item.paceAll.paceLabel,
+                expectedFocusTarget: item.paceFocus.expectedTarget,
+                cutConfirmed: activeCutPace.cutConfirmed,
+                paceLabel: activeCutPace.paceLabel,
                 focusTarget: focusTgt ?? null,
                 focusSellOut: focusSo ?? null,
+                latestIsoYear: item.latestIsoYear,
+                latestIsoWeek: item.latestIsoWeek,
+                latestDaysReported: item.latestDaysReported,
                 peerGroup: peerGroupLabel,
                 lastTraining: item.lastTraining ? `${item.lastTraining.fecha} (${item.lastTraining.contenidos || 'Sesión'})` : 'Sin registros',
                 nextPlanned: item.nextPlanned ? `${item.nextPlanned.date} (${item.nextPlanned.title || 'Agendada'})` : 'Sin evento',
@@ -538,8 +653,47 @@
     function buildWeeklyRouteProposal(opts) {
         const inboxRows = opts?.inboxRows || [];
         const existingAgenda = opts?.existingAgenda || [];
+        const blockedDays = opts?.blockedDays || {};
         const calendarBaseUrl = opts?.calendarBaseUrl || 'https://vicpra23.github.io/Calendario-Xiaomi/';
-        const trainerId = opts?.trainerId || 'TM1';
+        const trainerFilter = (opts?.trainerId && opts.trainerId !== 'ALL') ? normalizeCalendarMemberId(opts.trainerId) : '';
+        const defaultTrainerId = trainerFilter || 'TM1';
+        const agendaConnected = opts?.agendaConnected !== undefined ? Boolean(opts.agendaConnected) : true;
+
+        // Determine cut anchor date dynamically from latest cut (never hardcoded)
+        let anchorDate = opts?.referenceDate ? new Date(opts.referenceDate) : null;
+        if (!anchorDate || isNaN(anchorDate.getTime())) {
+            const latestRow = inboxRows.find(r => r.latestIsoYear && r.latestIsoWeek);
+            if (latestRow) {
+                const mon = isoWeekMondayUTC(latestRow.latestIsoYear, latestRow.latestIsoWeek);
+                const dayOffset = Math.max(0, Math.min(6, (Number(latestRow.latestDaysReported) || 5) - 1));
+                anchorDate = new Date(mon.getTime() + (dayOffset * 86400000));
+            } else {
+                anchorDate = new Date();
+            }
+        }
+        const anchorIso = toIsoDateUTC(anchorDate);
+
+        const blockedForMember = (memberId) => {
+            const set = new Set();
+            const normTarget = normalizeCalendarMemberId(memberId).toUpperCase();
+            const rawTarget = String(memberId || '').trim().toUpperCase();
+            Object.keys(blockedDays).forEach(k => {
+                const parts = k.split('|');
+                if (parts.length < 2) return;
+                const kMember = parts[0].trim().toUpperCase();
+                if (kMember === rawTarget || normalizeCalendarMemberId(kMember).toUpperCase() === normTarget) {
+                    set.add(parts[1]);
+                }
+            });
+            return set;
+        };
+
+        const upcomingAgenda = existingAgenda.filter(ev => {
+            if (String(ev.status || '').toLowerCase() === 'cancelled') return false;
+            if (ev.date && ev.date < anchorIso) return false;
+            if (trainerFilter && normalizeCalendarMemberId(ev.memberId) !== trainerFilter) return false;
+            return true;
+        }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
         const drafts = [];
         let remoteCount = 0;
@@ -547,17 +701,43 @@
         let addedStopsCount = 0;
 
         inboxRows.forEach(row => {
+            const memberId = normalizeCalendarMemberId(row.owner || defaultTrainerId) || defaultTrainerId;
+            if (trainerFilter && memberId !== trainerFilter) return;
             if (row.supportType === 'none' || row.supportType === 'blocked') return;
 
-            const existingForStore = existingAgenda.find(ev => {
+            const memberBlocked = blockedForMember(memberId);
+            const memberAgenda = upcomingAgenda.filter(ev => normalizeCalendarMemberId(ev.memberId) === memberId);
+
+            const existingForStore = memberAgenda.find(ev => {
                 const text = `${ev.title || ''} ${ev.notes || ''} ${ev.location || ''}`.toLowerCase();
                 return (ev.storeCode && normalizeStoreCode(ev.storeCode) === row.storeCode)
                     || (row.storeName && text.includes(row.storeName.toLowerCase()));
             });
 
+            // Group new physical visits onto an existing non-blocked cluster day or least-loaded day (<2 visits)
+            const pickBestVisitDate = () => {
+                const clusterToken = String(row.cluster || row.region || '').trim().toLowerCase();
+                if (clusterToken) {
+                    const clusterMatch = memberAgenda.find(ev =>
+                        !memberBlocked.has(ev.date)
+                        && (`${ev.title || ''} ${ev.location || ''}`.toLowerCase().includes(clusterToken))
+                    );
+                    if (clusterMatch && clusterMatch.date) return clusterMatch.date;
+                }
+                const countsByDay = {};
+                memberAgenda.forEach(ev => {
+                    if (ev.date) countsByDay[ev.date] = (countsByDay[ev.date] || 0) + 1;
+                });
+                for (let offset = 1; offset <= 10; offset++) {
+                    const candidate = nextBusinessDate(anchorDate, offset, memberBlocked);
+                    if ((countsByDay[candidate] || 0) < 2) return candidate;
+                }
+                return nextBusinessDate(anchorDate, 1, memberBlocked);
+            };
+
             let modality = 'Llamada / Remoto';
             let durationMin = 15;
-            let suggestedDate = opts?.defaultReviewDate || '2026-12-29';
+            let suggestedDate = nextBusinessDate(anchorDate, 1, memberBlocked);
 
             if (row.supportType === 'remote') {
                 remoteCount++;
@@ -570,6 +750,7 @@
                 suggestedDate = existingForStore?.date || suggestedDate;
             } else {
                 addedStopsCount++;
+                suggestedDate = pickBestVisitDate();
                 modality = `Nueva parada agrupada (${row.cluster || row.region})`;
                 durationMin = 45;
             }
@@ -580,12 +761,12 @@
             const material = row.supportType === 'remote'
                 ? 'Checklist stock/exposición + ficha comparativa'
                 : 'Unidad demo X18 Pro + guía de objeciones';
-            const reviewDate = opts?.revisitDate || '2027-01-05';
+            const reviewDate = nextBusinessDate(new Date(`${suggestedDate}T12:00:00Z`), 7, memberBlocked);
             const channelId = row.chain === 'MM' ? 'media_markt' : (row.chain === 'ECI' ? 'eci' : 'otros');
 
             const params = new URLSearchParams({
                 action: 'draft',
-                member: row.owner || trainerId,
+                member: memberId,
                 channel: channelId,
                 date: suggestedDate,
                 title: `${row.cluster || row.region} / ${row.storeName} / Apoyo X18`,
@@ -603,8 +784,9 @@
                 storeCode: row.storeCode,
                 storeName: row.storeName,
                 cluster: row.cluster || row.region,
-                owner: row.owner || trainerId,
+                owner: memberId,
                 modality,
+                suggestedDate,
                 durationMin,
                 travelMinutes: null,
                 travelNote: 'Agrupado por zona (sin coordenadas verificadas)',
@@ -619,9 +801,20 @@
         });
 
         return {
+            agendaConnected,
+            canApproveRoutes: agendaConnected,
+            calendarBaseUrl,
             beforeSummary: {
-                scheduledVisits: existingAgenda.length,
-                priorityCoveredBefore: leveragedCount
+                scheduledVisits: upcomingAgenda.length,
+                priorityCoveredBefore: leveragedCount,
+                trainerEvents: upcomingAgenda.slice(0, 12).map(ev => ({
+                    date: ev.date || '',
+                    startTime: ev.startTime || '',
+                    endTime: ev.endTime || '',
+                    title: ev.title || '',
+                    memberId: normalizeCalendarMemberId(ev.memberId),
+                    tentative: Boolean(ev.tentative)
+                }))
             },
             afterSummary: {
                 totalDrafts: drafts.length,
@@ -640,7 +833,12 @@
         BLOCKED_SHEETS,
         FORMULA_ERRORS,
         normalizeStoreCode,
+        normalizeCalendarMemberId,
         extractSpreadsheetId,
+        isoWeekMondayUTC,
+        isoWeekSerial,
+        compareIsoCut,
+        nextBusinessDate,
         isSubtotalRow,
         hasFormulaError,
         parseRevenueHeaderBlocks,

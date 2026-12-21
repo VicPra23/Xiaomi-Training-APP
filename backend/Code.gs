@@ -19,7 +19,9 @@ const CONFIG = {
   INSIGHT_CASES_SHEET_NAME: "INSIGHT_CASES",
   INSIGHT_AUDIT_SHEET_NAME: "INSIGHT_IMPORT_LOG",
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
-  VERSION: "V55.2",
+  CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
+  CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
+  VERSION: "V55.4",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -3968,10 +3970,17 @@ function getStoreInsightState(p, session) {
       }
     } catch (repErr) {}
 
+    const calCtx = _fetchCalendarioWeeklyContext(storeMap);
+
     return {
       status: "success",
       sourceConfigured: Boolean(effectiveSourceId),
       lastSyncMeta: lastSyncMeta,
+      agendaConnected: calCtx.agendaConnected,
+      calendarEvents: calCtx.calendarEvents,
+      blockedDays: calCtx.blockedDays,
+      calendarTeam: calCtx.calendarTeam || [],
+      calendarWebUrl: CONFIG.CALENDARIO_WEB_URL,
       storeMap: storeMap,
       snapshots: snapshots,
       cases: toObjects(caseSheet),
@@ -4041,7 +4050,8 @@ function importSalesSnapshot(req, session) {
         key, code, String(r.chain || "").trim().toUpperCase(), sName,
         String(r.region || "").trim(), String(r.cluster || "").trim(),
         isoYear, isoWeek, gama, toNumOrEmpty(r.target), toNumOrEmpty(r.sellOut),
-        Number(r.daysReported) || 7, String(r.owner || "").trim(), nowIso
+        (r.daysReported === null || r.daysReported === undefined || r.daysReported === "") ? "" : Number(r.daysReported),
+        String(r.owner || "").trim(), nowIso
       ];
       if (Object.prototype.hasOwnProperty.call(keyToIdx, key)) {
         existing[keyToIdx[key]] = rowArr;
@@ -4095,14 +4105,14 @@ function _defaultTrainerForRegion(region) {
 }
 
 function _detectReportedDaysFromDailySheet(dailySheet) {
-  if (!dailySheet) return 7;
+  if (!dailySheet) return null;
   try {
     const vals = dailySheet.getDataRange().getValues();
-    if (!vals || vals.length < 3) return 7;
+    if (!vals || vals.length < 3) return null;
     const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
-    if (dayCols.some(function(c) { return c === -1; })) return 7;
+    if (dayCols.some(function(c) { return c === -1; })) return null;
 
     let activeDays = 0;
     for (let d = 0; d < dayCols.length; d++) {
@@ -4114,9 +4124,74 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
       }
       if (hasSales) activeDays = d + 1;
     }
-    return activeDays > 0 ? activeDays : 7;
+    return activeDays > 0 ? activeDays : null;
   } catch (e) {
-    return 7;
+    return null;
+  }
+}
+
+function _fetchCalendarioWeeklyContext(storeMap) {
+  const props = PropertiesService.getScriptProperties();
+  const baseUrl = props.getProperty("CALENDARIO_WEBAPP_URL") || CONFIG.CALENDARIO_WEBAPP_URL || "";
+  if (!baseUrl || typeof UrlFetchApp === "undefined") {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+  }
+  try {
+    const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
+    const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
+    if (resp.getResponseCode() !== 200) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const parsed = JSON.parse(resp.getContentText() || "{}");
+    if (!parsed || parsed.ok !== true || !Array.isArray(parsed.events)) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const approvedMap = (storeMap || []).filter(function(m) {
+      return String(m.status || "").toLowerCase() === "approved" && m.storeCode;
+    });
+    const now = new Date();
+    const minIso = (function() { const d = new Date(now.getTime() - 14 * 86400000); return d.toISOString().slice(0, 10); })();
+    const maxIso = (function() { const d = new Date(now.getTime() + 35 * 86400000); return d.toISOString().slice(0, 10); })();
+
+    const events = parsed.events.filter(function(ev) {
+      const ds = String(ev.date || "");
+      return !ds || (ds >= minIso && ds <= maxIso);
+    }).map(function(ev) {
+      let resolvedCode = "";
+      const noteMatch = String(ev.notes || "").match(/\[STORE_CODE:([A-Z0-9_-]+)\]/i);
+      if (noteMatch) {
+        resolvedCode = noteMatch[1].toUpperCase();
+      } else {
+        const hay = (String(ev.title || "") + " " + String(ev.location || "")).toLowerCase();
+        const found = approvedMap.find(function(m) {
+          const a = String(m.appAlias || "").trim().toLowerCase();
+          const e = String(m.excelName || "").trim().toLowerCase();
+          return (a && hay.indexOf(a) !== -1) || (e && hay.indexOf(e) !== -1);
+        });
+        if (found) resolvedCode = String(found.storeCode).trim().toUpperCase();
+      }
+      return {
+        id: String(ev.id || ""),
+        title: String(ev.title || ""),
+        memberId: String(ev.memberId || "COORD"),
+        channelId: String(ev.channelId || ""),
+        date: String(ev.date || ""),
+        startTime: String(ev.startTime || ""),
+        endTime: String(ev.endTime || ""),
+        allDay: Boolean(ev.allDay),
+        location: String(ev.location || ""),
+        tentative: Boolean(ev.tentative),
+        storeCode: resolvedCode
+      };
+    });
+
+    const calendarTeam = Array.isArray(parsed.team)
+      ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
+      : [];
+
+    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+  } catch (e) {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
 }
 
@@ -4131,7 +4206,8 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
   if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
 
-  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const hasTitleWeek = Boolean(weekMatch);
+  let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
   if (revSheet) {
     const revVals = revSheet.getDataRange().getValues();
@@ -4142,7 +4218,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
         const wm = lbl.match(/^W(\d{1,2})$/);
         if (wm) {
           const wNum = Number(wm[1]);
-          if (wNum > detectedWeek) detectedWeek = wNum;
+          if (!hasTitleWeek && wNum > detectedWeek) detectedWeek = wNum;
           revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
         }
       }
@@ -4233,10 +4309,13 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
 
         revBlocks.forEach(function(blk) {
           if (blk.isoWeek === detectedWeek) return;
+          let blkYear = detectedYear;
+          if (blk.isoWeek >= 48 && detectedWeek <= 5) blkYear = detectedYear - 1;
+          else if (blk.isoWeek <= 5 && detectedWeek >= 48) blkYear = detectedYear + 1;
           const sc = blk.startCol;
           rows.push({
             storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
-            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            isoYear: blkYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
             target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
             daysReported: 7, owner: owner
           });
@@ -4394,14 +4473,14 @@ function _defaultTrainerForRegion(region) {
 }
 
 function _detectReportedDaysFromDailySheet(dailySheet) {
-  if (!dailySheet) return 7;
+  if (!dailySheet) return null;
   try {
     const vals = dailySheet.getDataRange().getValues();
-    if (!vals || vals.length < 3) return 7;
+    if (!vals || vals.length < 3) return null;
     const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
-    if (dayCols.some(function(c) { return c === -1; })) return 7;
+    if (dayCols.some(function(c) { return c === -1; })) return null;
 
     let activeDays = 0;
     for (let d = 0; d < dayCols.length; d++) {
@@ -4413,9 +4492,74 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
       }
       if (hasSales) activeDays = d + 1;
     }
-    return activeDays > 0 ? activeDays : 7;
+    return activeDays > 0 ? activeDays : null;
   } catch (e) {
-    return 7;
+    return null;
+  }
+}
+
+function _fetchCalendarioWeeklyContext(storeMap) {
+  const props = PropertiesService.getScriptProperties();
+  const baseUrl = props.getProperty("CALENDARIO_WEBAPP_URL") || CONFIG.CALENDARIO_WEBAPP_URL || "";
+  if (!baseUrl || typeof UrlFetchApp === "undefined") {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+  }
+  try {
+    const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
+    const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
+    if (resp.getResponseCode() !== 200) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const parsed = JSON.parse(resp.getContentText() || "{}");
+    if (!parsed || parsed.ok !== true || !Array.isArray(parsed.events)) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const approvedMap = (storeMap || []).filter(function(m) {
+      return String(m.status || "").toLowerCase() === "approved" && m.storeCode;
+    });
+    const now = new Date();
+    const minIso = (function() { const d = new Date(now.getTime() - 14 * 86400000); return d.toISOString().slice(0, 10); })();
+    const maxIso = (function() { const d = new Date(now.getTime() + 35 * 86400000); return d.toISOString().slice(0, 10); })();
+
+    const events = parsed.events.filter(function(ev) {
+      const ds = String(ev.date || "");
+      return !ds || (ds >= minIso && ds <= maxIso);
+    }).map(function(ev) {
+      let resolvedCode = "";
+      const noteMatch = String(ev.notes || "").match(/\[STORE_CODE:([A-Z0-9_-]+)\]/i);
+      if (noteMatch) {
+        resolvedCode = noteMatch[1].toUpperCase();
+      } else {
+        const hay = (String(ev.title || "") + " " + String(ev.location || "")).toLowerCase();
+        const found = approvedMap.find(function(m) {
+          const a = String(m.appAlias || "").trim().toLowerCase();
+          const e = String(m.excelName || "").trim().toLowerCase();
+          return (a && hay.indexOf(a) !== -1) || (e && hay.indexOf(e) !== -1);
+        });
+        if (found) resolvedCode = String(found.storeCode).trim().toUpperCase();
+      }
+      return {
+        id: String(ev.id || ""),
+        title: String(ev.title || ""),
+        memberId: String(ev.memberId || "COORD"),
+        channelId: String(ev.channelId || ""),
+        date: String(ev.date || ""),
+        startTime: String(ev.startTime || ""),
+        endTime: String(ev.endTime || ""),
+        allDay: Boolean(ev.allDay),
+        location: String(ev.location || ""),
+        tentative: Boolean(ev.tentative),
+        storeCode: resolvedCode
+      };
+    });
+
+    const calendarTeam = Array.isArray(parsed.team)
+      ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
+      : [];
+
+    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+  } catch (e) {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
 }
 
@@ -4430,7 +4574,8 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
   if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
 
-  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const hasTitleWeek = Boolean(weekMatch);
+  let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
   if (revSheet) {
     const revVals = revSheet.getDataRange().getValues();
@@ -4441,7 +4586,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
         const wm = lbl.match(/^W(\d{1,2})$/);
         if (wm) {
           const wNum = Number(wm[1]);
-          if (wNum > detectedWeek) detectedWeek = wNum;
+          if (!hasTitleWeek && wNum > detectedWeek) detectedWeek = wNum;
           revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
         }
       }
@@ -4532,10 +4677,13 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
 
         revBlocks.forEach(function(blk) {
           if (blk.isoWeek === detectedWeek) return;
+          let blkYear = detectedYear;
+          if (blk.isoWeek >= 48 && detectedWeek <= 5) blkYear = detectedYear - 1;
+          else if (blk.isoWeek <= 5 && detectedWeek >= 48) blkYear = detectedYear + 1;
           const sc = blk.startCol;
           rows.push({
             storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
-            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            isoYear: blkYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
             target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
             daysReported: 7, owner: owner
           });
@@ -4705,14 +4853,14 @@ function _defaultTrainerForRegion(region) {
 }
 
 function _detectReportedDaysFromDailySheet(dailySheet) {
-  if (!dailySheet) return 7;
+  if (!dailySheet) return null;
   try {
     const vals = dailySheet.getDataRange().getValues();
-    if (!vals || vals.length < 3) return 7;
+    if (!vals || vals.length < 3) return null;
     const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
-    if (dayCols.some(function(c) { return c === -1; })) return 7;
+    if (dayCols.some(function(c) { return c === -1; })) return null;
 
     let activeDays = 0;
     for (let d = 0; d < dayCols.length; d++) {
@@ -4724,9 +4872,74 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
       }
       if (hasSales) activeDays = d + 1;
     }
-    return activeDays > 0 ? activeDays : 7;
+    return activeDays > 0 ? activeDays : null;
   } catch (e) {
-    return 7;
+    return null;
+  }
+}
+
+function _fetchCalendarioWeeklyContext(storeMap) {
+  const props = PropertiesService.getScriptProperties();
+  const baseUrl = props.getProperty("CALENDARIO_WEBAPP_URL") || CONFIG.CALENDARIO_WEBAPP_URL || "";
+  if (!baseUrl || typeof UrlFetchApp === "undefined") {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+  }
+  try {
+    const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
+    const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
+    if (resp.getResponseCode() !== 200) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const parsed = JSON.parse(resp.getContentText() || "{}");
+    if (!parsed || parsed.ok !== true || !Array.isArray(parsed.events)) {
+      return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
+    }
+    const approvedMap = (storeMap || []).filter(function(m) {
+      return String(m.status || "").toLowerCase() === "approved" && m.storeCode;
+    });
+    const now = new Date();
+    const minIso = (function() { const d = new Date(now.getTime() - 14 * 86400000); return d.toISOString().slice(0, 10); })();
+    const maxIso = (function() { const d = new Date(now.getTime() + 35 * 86400000); return d.toISOString().slice(0, 10); })();
+
+    const events = parsed.events.filter(function(ev) {
+      const ds = String(ev.date || "");
+      return !ds || (ds >= minIso && ds <= maxIso);
+    }).map(function(ev) {
+      let resolvedCode = "";
+      const noteMatch = String(ev.notes || "").match(/\[STORE_CODE:([A-Z0-9_-]+)\]/i);
+      if (noteMatch) {
+        resolvedCode = noteMatch[1].toUpperCase();
+      } else {
+        const hay = (String(ev.title || "") + " " + String(ev.location || "")).toLowerCase();
+        const found = approvedMap.find(function(m) {
+          const a = String(m.appAlias || "").trim().toLowerCase();
+          const e = String(m.excelName || "").trim().toLowerCase();
+          return (a && hay.indexOf(a) !== -1) || (e && hay.indexOf(e) !== -1);
+        });
+        if (found) resolvedCode = String(found.storeCode).trim().toUpperCase();
+      }
+      return {
+        id: String(ev.id || ""),
+        title: String(ev.title || ""),
+        memberId: String(ev.memberId || "COORD"),
+        channelId: String(ev.channelId || ""),
+        date: String(ev.date || ""),
+        startTime: String(ev.startTime || ""),
+        endTime: String(ev.endTime || ""),
+        allDay: Boolean(ev.allDay),
+        location: String(ev.location || ""),
+        tentative: Boolean(ev.tentative),
+        storeCode: resolvedCode
+      };
+    });
+
+    const calendarTeam = Array.isArray(parsed.team)
+      ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
+      : [];
+
+    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+  } catch (e) {
+    return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
 }
 
@@ -4741,7 +4954,8 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const dailySheet = sourceSs.getSheetByName("Daily-ALL MODELS");
   if (!soSheet) throw new Error("Falta la pestaña obligatoria 'SO' en el Google Sheet.");
 
-  let detectedWeek = weekMatch ? Number(weekMatch[1]) : 0;
+  const hasTitleWeek = Boolean(weekMatch);
+  let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
   if (revSheet) {
     const revVals = revSheet.getDataRange().getValues();
@@ -4752,7 +4966,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
         const wm = lbl.match(/^W(\d{1,2})$/);
         if (wm) {
           const wNum = Number(wm[1]);
-          if (wNum > detectedWeek) detectedWeek = wNum;
+          if (!hasTitleWeek && wNum > detectedWeek) detectedWeek = wNum;
           revBlocks.push({ label: lbl, isoWeek: wNum, startCol: c });
         }
       }
@@ -4843,10 +5057,13 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
 
         revBlocks.forEach(function(blk) {
           if (blk.isoWeek === detectedWeek) return;
+          let blkYear = detectedYear;
+          if (blk.isoWeek >= 48 && detectedWeek <= 5) blkYear = detectedYear - 1;
+          else if (blk.isoWeek <= 5 && detectedWeek >= 48) blkYear = detectedYear + 1;
           const sc = blk.startCol;
           rows.push({
             storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
-            isoYear: detectedYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
+            isoYear: blkYear, isoWeek: blk.isoWeek, gama: "ALL_MODELS",
             target: cleanCell(row[sc + 1]), sellOut: cleanCell(row[sc + 2]),
             daysReported: 7, owner: owner
           });

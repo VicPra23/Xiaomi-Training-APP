@@ -172,3 +172,115 @@ test('extractSpreadsheetId parses Google Sheets URLs and Friday 5-day pacing cal
     });
     assert.equal(evalAuto.rows[0].expectedAllTarget, 73.2);
 });
+
+test('V55.3 audit: accumulated target consistency prevents false alert on MM 75 vs 73.2 and handles Corte sin confirmar', () => {
+    const evalRes = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-MM-OK', chain: 'MM', storeName: 'MM En Ritmo', region: 'Center', cluster: 'Madrid Sur', isoYear: 2026, isoWeek: 50, gama: 'X18_SERIES', target: 100, sellOut: 50, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-MM-OK', chain: 'MM', storeName: 'MM En Ritmo', region: 'Center', cluster: 'Madrid Sur', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 100, sellOut: 75, daysReported: 5, owner: 'TM1' },
+            { storeCode: 'DEMO-MM-OK', chain: 'MM', storeName: 'MM En Ritmo', region: 'Center', cluster: 'Madrid Sur', isoYear: 2026, isoWeek: 51, gama: 'ALL_MODELS', target: 100, sellOut: 75, daysReported: 5, owner: 'TM1' }
+        ],
+        config: { daysReported: null, hasComparableHistory: true }
+    });
+    const row = evalRes.rows[0];
+    assert.equal(row.expectedAllTarget, 73.2);
+    assert.equal(row.expectedFocusTarget, 73.2);
+    assert.match(row.reason, /En ritmo respecto al objetivo acumulado/);
+    assert.equal(evalRes.channelReviews.length, 0, 'Store above accumulated target must not trigger channel drop');
+
+    const unconfirmed = engine.computeExpectedTarget(100, 'MM', null, true);
+    assert.equal(unconfirmed.cutConfirmed, false);
+    assert.equal(unconfirmed.expectedTarget, null);
+    assert.equal(unconfirmed.paceLabel, 'Corte sin confirmar');
+});
+
+test('V55.3 audit: ISO year rollover orders 2026-W52 before 2027-W01 and ignores stale cuts', () => {
+    const evalCross = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-YR-01', chain: 'ECI', storeName: 'ECI Año', region: 'Center', cluster: 'Centro', isoYear: 2027, isoWeek: 1, gama: 'X18_SERIES', target: 10, sellOut: 2, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-YR-01', chain: 'ECI', storeName: 'ECI Año', region: 'Center', cluster: 'Centro', isoYear: 2026, isoWeek: 52, gama: 'X18_SERIES', target: 10, sellOut: 3, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-YR-01', chain: 'ECI', storeName: 'ECI Año', region: 'Center', cluster: 'Centro', isoYear: 2026, isoWeek: 52, gama: 'ALL_MODELS', target: 100, sellOut: 60, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-YR-01', chain: 'ECI', storeName: 'ECI Año', region: 'Center', cluster: 'Centro', isoYear: 2027, isoWeek: 1, gama: 'ALL_MODELS', target: 100, sellOut: 50, daysReported: 7, owner: 'TM1' }
+        ],
+        config: { daysReported: null, hasComparableHistory: true }
+    });
+    assert.equal(evalCross.rows[0].latestIsoYear, 2027);
+    assert.equal(evalCross.rows[0].latestIsoWeek, 1);
+    assert.equal(evalCross.rows[0].trend, '60% → 50%');
+    assert.match(evalCross.rows[0].reason, /2 cortes recientes bajo objetivo acumulado/);
+
+    // Stale gap (>2 weeks) must NOT count as 2 consecutive recent cuts
+    const evalStale = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-STALE', chain: 'MM', storeName: 'MM Antiguo', region: 'Center', cluster: 'Sur', isoYear: 2026, isoWeek: 10, gama: 'X18_SERIES', target: 10, sellOut: 1, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-STALE', chain: 'MM', storeName: 'MM Antiguo', region: 'Center', cluster: 'Sur', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 10, sellOut: 1, daysReported: 7, owner: 'TM1' }
+        ],
+        config: { daysReported: null, hasComparableHistory: true }
+    });
+    assert.doesNotMatch(evalStale.rows[0].reason, /2 cortes recientes/);
+});
+
+test('V55.3 audit: dynamic route dates respect blockedDays, agendaConnected gate, and round-trip with Calendario Xiaomi', () => {
+    const vm = require('node:vm');
+    const routeBlocked = engine.buildWeeklyRouteProposal({
+        inboxRows: [{
+            storeCode: 'DEMO-ECI-01', chain: 'ECI', storeName: 'ECI Centro Demo', region: 'Center', cluster: 'Madrid Centro',
+            owner: 'TM1', reason: '2 cortes bajo ritmo', supportType: 'visit', caseId: 'CASE-1',
+            latestIsoYear: 2027, latestIsoWeek: 2, latestDaysReported: 5
+        }],
+        existingAgenda: [],
+        blockedDays: { 'TM1|2027-01-18': { type: 'FESTIVO' } },
+        agendaConnected: false
+    });
+    assert.equal(routeBlocked.canApproveRoutes, false);
+    assert.equal(routeBlocked.drafts[0].suggestedDate, '2027-01-19', 'Must skip weekend and TM1 blocked day 2027-01-18');
+    assert.notEqual(routeBlocked.drafts[0].suggestedDate, '2026-12-29');
+
+    // Verify exact deep-link parses in Calendario Xiaomi/app.js
+    const calAppCode = fs.readFileSync(path.join('C:', 'Users', 'victo', 'Documents', 'Calendario Xiaomi', 'app.js'), 'utf8');
+    const match = calAppCode.match(/function buildDraftEventFromParams[\s\S]*?function parseDraftDeepLink[\s\S]*?\n\}/);
+    assert.ok(match);
+    const sandbox = { toIsoDate: () => '2027-01-15', URLSearchParams };
+    vm.createContext(sandbox);
+    vm.runInContext(match[0], sandbox);
+    const urlObj = new URL(routeBlocked.drafts[0].calendarDeepLink);
+    const parsedDraft = sandbox.parseDraftDeepLink(urlObj.search, [{ id: 'TM1', name: 'TM1' }]);
+    assert.equal(parsedDraft.tentative, true);
+    assert.equal(parsedDraft.syncGoogle, false);
+    assert.equal(parsedDraft.date, '2027-01-19');
+    assert.match(parsedDraft.notes, /\[STORE_CODE:DEMO-ECI-01\]/);
+});
+
+test('V55.4: normalizeCalendarMemberId maps trainer aliases and isolates each trainer agenda', () => {
+    assert.equal(engine.normalizeCalendarMemberId('TM'), 'TM1');
+    assert.equal(engine.normalizeCalendarMemberId('Tomás'), 'TM1');
+    assert.equal(engine.normalizeCalendarMemberId('Francisco Javier'), 'TL1');
+    assert.equal(engine.normalizeCalendarMemberId('Training Coordinator'), 'COORD');
+
+    const route = engine.buildWeeklyRouteProposal({
+        inboxRows: [
+            {
+                storeCode: 'DEMO-ECI-01', chain: 'ECI', storeName: 'ECI Centro', region: 'Center', cluster: 'Madrid Sur',
+                owner: 'TM', reason: '2 cortes bajo ritmo', supportType: 'visit', caseId: 'CASE-TM',
+                latestIsoYear: 2027, latestIsoWeek: 2, latestDaysReported: 5
+            },
+            {
+                storeCode: 'DEMO-MM-LEV', chain: 'MM', storeName: 'MM Levante', region: 'East', cluster: 'Valencia',
+                owner: 'TL1', reason: '2 cortes bajo ritmo', supportType: 'visit', caseId: 'CASE-TL',
+                latestIsoYear: 2027, latestIsoWeek: 2, latestDaysReported: 5
+            }
+        ],
+        existingAgenda: [
+            { id: 'e1', memberId: 'TL1', date: '2027-01-19', startTime: '10:00', title: 'Madrid Sur / Otra tienda', tentative: false },
+            { id: 'e2', memberId: 'TM1', date: '2027-01-20', startTime: '09:30', title: 'Madrid Sur / Visita existente', tentative: false }
+        ],
+        trainerId: 'TM1',
+        agendaConnected: true
+    });
+
+    assert.equal(route.drafts.length, 1, 'Filtering by TM1 must exclude TL1 stores');
+    assert.equal(route.drafts[0].owner, 'TM1');
+    assert.equal(route.drafts[0].suggestedDate, '2027-01-20', 'Should group new Madrid Sur stop on TM1 existing Madrid Sur day');
+    assert.equal(route.beforeSummary.scheduledVisits, 1, 'Must only count TM1 events, not TL1 events');
+    assert.equal(route.beforeSummary.trainerEvents[0].memberId, 'TM1');
+});

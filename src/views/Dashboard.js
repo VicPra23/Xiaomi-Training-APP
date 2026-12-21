@@ -218,7 +218,7 @@ function renderDashboard(container) {
                         ${isAdmin ? 'Visión global del equipo y actividad reciente.' : 'Tu actividad, objetivos y próximos pasos.'}
                     </p>
                 </div>
-                
+                <button type="button" id="btnJumpStoreInsight" class="btn-secondary" style="display:inline-flex;align-items:center;gap:6px;align-self:flex-start;"><i data-lucide="store" style="width:16px;"></i><span>Tiendas a revisar</span></button>
             </header>
 
             ${filterCard}
@@ -292,13 +292,22 @@ function renderDashboard(container) {
             </div>` : ''}
 
             <section id="storeInsightSection" class="workspace-panel" style="margin-top: 2rem; margin-bottom: 2rem;" aria-label="Store Insight - Tiendas a revisar">
+                <style>
+                    .si-desktop-table { display: block; overflow-x: auto; }
+                    .si-mobile-cards { display: none; }
+                    @media (max-width: 767px) {
+                        .si-desktop-table { display: none; }
+                        .si-mobile-cards { display: flex; flex-direction: column; gap: 10px; }
+                    }
+                </style>
                 <div class="workspace-panel-heading" style="flex-wrap:wrap; gap:12px;">
                     <div>
-                        <span class="page-eyebrow">Store Insight · Piloto Zona Centro</span>
+                        <span class="page-eyebrow">Store Insight · De la señal de venta a la ruta</span>
                         <h3 style="margin:0;">Tiendas a revisar y ruta sugerida</h3>
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
                         <span id="siModeBadge" style="font-size:0.75rem; padding:4px 10px; border-radius:999px; border:1px solid var(--border-main); background:var(--bg-main); font-weight:700;">Demo sintética · CSV</span>
+                        <button type="button" id="siToggleDemoBtn" class="btn-secondary" hidden style="font-size:0.75rem; padding:6px 10px;">Ver demo sintética</button>
                         <button type="button" id="siFridayPrepBtn" class="btn-primary" style="font-size:0.75rem; padding:6px 10px; display:inline-flex; align-items:center; gap:6px;" title="Preparar ruta semanal del viernes con prioridad remoto / visita agendada">
                             <i data-lucide="route" style="width:14px;"></i> Preparar ruta del viernes
                         </button>
@@ -325,6 +334,19 @@ function renderDashboard(container) {
                 <div id="siTab-inbox" class="si-tab-panel">
                     <div id="siChannelBanner" hidden style="margin-bottom:12px; padding:10px 14px; border-radius:12px; border:1px solid #ef4444; background:rgba(239,68,68,0.08); font-size:0.8rem;"></div>
                     <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-bottom:14px;">
+                        <div class="form-group" style="margin:0; min-width:150px;">
+                            <label class="form-label" for="siTrainerFilter" style="font-size:0.7rem;">Formador / Agenda</label>
+                            <select id="siTrainerFilter" class="form-control" style="height:36px; font-size:0.8rem;">
+                                <option value="ALL">Todos los formadores</option>
+                                <option value="TM1">TM1 (Centro)</option>
+                                <option value="TL1">TL1 (Levante)</option>
+                                <option value="TB1">TB1 (Noreste)</option>
+                                <option value="TS1">TS1 (Sur/Canarias)</option>
+                                <option value="TN1">TN1 (Norte)</option>
+                                <option value="David">David</option>
+                                <option value="COORD">COORD</option>
+                            </select>
+                        </div>
                         <div class="form-group" style="margin:0; min-width:130px;">
                             <label class="form-label" for="siChainFilter" style="font-size:0.7rem;">Cadena</label>
                             <select id="siChainFilter" class="form-control" style="height:36px; font-size:0.8rem;">
@@ -355,7 +377,7 @@ function renderDashboard(container) {
                             </select>
                         </div>
                     </div>
-                    <div style="overflow-x:auto;">
+                    <div class="si-desktop-table">
                         <table class="report-table" style="width:100%; border-collapse:collapse; font-size:0.8rem;">
                             <thead style="background:var(--bg-main);">
                                 <tr>
@@ -372,9 +394,11 @@ function renderDashboard(container) {
                             <tbody id="siInboxBody"></tbody>
                         </table>
                     </div>
+                    <div id="siInboxMobileCards" class="si-mobile-cards" aria-label="Vista compacta móvil de tiendas a revisar"></div>
                 </div>
 
                 <div id="siTab-route" class="si-tab-panel" hidden>
+                    <div id="siAgendaWarning" hidden style="margin-bottom:12px; padding:10px 14px; border-radius:12px; border:1px solid #d97706; background:rgba(217,119,6,0.10); font-size:0.8rem;"></div>
                     <div id="siRouteComparison" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-bottom:14px;"></div>
                     <div id="siDraftRoutes" style="display:flex; flex-direction:column; gap:10px;"></div>
                 </div>
@@ -2263,9 +2287,15 @@ function initStoreInsightPanel() {
     if (!section || !engine) return;
 
     const esc = value => window.escapeHTML ? window.escapeHTML(value) : String(value ?? '');
-    let siState = {
-        mode: 'synthetic',
-        snapshots: [],
+    document.getElementById('btnJumpStoreInsight')?.addEventListener('click', () => {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    if (window._scrollToStoreInsight) {
+        window._scrollToStoreInsight = false;
+        setTimeout(() => section.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+    }
+
+    const buildDemoSeed = () => ({
         storeMap: [
             { storeCode: 'DEMO-ECI-01', chain: 'ECI', excelName: 'ECI Centro Demo Norte', appAlias: 'ECI Centro Demo Norte', status: 'approved' },
             { storeCode: 'DEMO-MM-01', chain: 'MM', excelName: 'MM Demo Sur A', appAlias: 'MM Demo Sur A', status: 'approved' },
@@ -2285,15 +2315,72 @@ function initStoreInsightPanel() {
         calendarEvents: [
             { storeCode: 'DEMO-ECI-02', date: '2026-12-28', title: 'Seguimiento ECI Centro Demo Este', tentative: false, status: 'confirmed' }
         ],
+        blockedDays: {}
+    });
+
+    const trainerSel = document.getElementById('siTrainerFilter');
+    if (trainerSel && !isAdmin && currentUser) {
+        const mappedId = engine.normalizeCalendarMemberId(currentUser);
+        if (Array.from(trainerSel.options).some(o => o.value === mappedId)) {
+            trainerSel.value = mappedId;
+        }
+    }
+
+    const demoSeed = buildDemoSeed();
+    let privateSnapshotCache = null;
+    let siState = {
+        mode: 'synthetic',
+        agendaConnected: true,
+        calendarWebUrl: 'https://vicpra23.github.io/Calendario-Xiaomi/',
+        snapshots: [],
+        storeMap: demoSeed.storeMap,
+        cases: demoSeed.cases,
+        completedReports: demoSeed.completedReports,
+        calendarEvents: demoSeed.calendarEvents,
+        blockedDays: demoSeed.blockedDays,
         lastAudit: null,
         selectedStoreCode: null
+    };
+
+    const applyPrivatePayload = (remote, auditOverride) => {
+        privateSnapshotCache = remote;
+        siState.mode = 'private';
+        siState.snapshots = Array.isArray(remote.snapshots) ? remote.snapshots : [];
+        siState.storeMap = Array.isArray(remote.storeMap) ? remote.storeMap : [];
+        siState.cases = Array.isArray(remote.cases) ? remote.cases : [];
+        siState.completedReports = Array.isArray(remote.completedReports) ? remote.completedReports : [];
+        siState.calendarEvents = Array.isArray(remote.calendarEvents) ? remote.calendarEvents : [];
+        siState.blockedDays = remote.blockedDays && typeof remote.blockedDays === 'object' ? remote.blockedDays : {};
+        siState.agendaConnected = Boolean(remote.agendaConnected);
+        if (remote.calendarWebUrl) siState.calendarWebUrl = remote.calendarWebUrl;
+        if (Array.isArray(remote.calendarTeam) && remote.calendarTeam.length > 0) {
+            const sel = document.getElementById('siTrainerFilter');
+            if (sel) {
+                const existingVals = new Set(Array.from(sel.options).map(o => o.value));
+                remote.calendarTeam.forEach(m => {
+                    if (m.id && !existingVals.has(m.id)) {
+                        const opt = document.createElement('option');
+                        opt.value = m.id;
+                        opt.textContent = m.name || m.id;
+                        sel.appendChild(opt);
+                    }
+                });
+            }
+        }
+        if (auditOverride) siState.lastAudit = auditOverride;
     };
 
     const renderAll = () => {
         const modeBadge = document.getElementById('siModeBadge');
         if (modeBadge) {
-            modeBadge.textContent = siState.mode === 'private' ? 'Datos privados (sesión)' : 'Demo sintética · CSV';
+            modeBadge.textContent = siState.mode === 'private' ? 'Datos reales (privado)' : 'Demo sintética · CSV';
         }
+        const toggleDemoBtn = document.getElementById('siToggleDemoBtn');
+        if (toggleDemoBtn) {
+            toggleDemoBtn.hidden = !privateSnapshotCache;
+            toggleDemoBtn.textContent = siState.mode === 'private' ? 'Ver demo sintética' : 'Volver a datos reales';
+        }
+        const trainerFilter = document.getElementById('siTrainerFilter')?.value || 'ALL';
         const cutoff = document.getElementById('siCutoffSelect')?.value || 'AUTO';
         const chainFilter = document.getElementById('siChainFilter')?.value || 'ALL';
         const statusFilter = document.getElementById('siStatusFilter')?.value || 'ALL';
@@ -2325,6 +2412,7 @@ function initStoreInsightPanel() {
         }
 
         const filteredRows = result.rows.filter(r =>
+            (trainerFilter === 'ALL' || engine.normalizeCalendarMemberId(r.owner) === trainerFilter) &&
             (chainFilter === 'ALL' || r.chain === chainFilter) &&
             (statusFilter === 'ALL' || r.status === statusFilter)
         );
@@ -2347,7 +2435,7 @@ function initStoreInsightPanel() {
                         <td style="padding:10px; vertical-align:top; white-space:nowrap;">${esc(r.trend)}</td>
                         <td style="padding:10px; vertical-align:top; white-space:nowrap;">
                             <div>All: <strong>${esc(r.actualAllSellOut ?? 'N/D')}</strong> / ${esc(r.expectedAllTarget ?? 'N/D')}</div>
-                            <div style="font-size:0.7rem; color:var(--text-muted);">X18: ${esc(r.focusSellOut ?? 'N/D')} / ${esc(r.focusTarget ?? 'N/D')}</div>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">X18: ${esc(r.focusSellOut ?? 'N/D')} / ${esc(r.expectedFocusTarget ?? r.focusTarget ?? 'N/D')}</div>
                         </td>
                         <td style="padding:10px; vertical-align:top; color:var(--text-muted);">${esc(r.peerGroup)}</td>
                         <td style="padding:10px; vertical-align:top;">
@@ -2367,16 +2455,70 @@ function initStoreInsightPanel() {
             }
         }
 
+        const mobileCards = document.getElementById('siInboxMobileCards');
+        if (mobileCards) {
+            mobileCards.innerHTML = filteredRows.length === 0
+                ? '<div style="padding:14px; text-align:center; color:var(--text-muted); font-size:0.8rem;">Sin tiendas que coincidan con el filtro actual.</div>'
+                : filteredRows.map(r => `
+                    <article style="padding:12px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main); font-size:0.82rem; display:flex; flex-direction:column; gap:8px;">
+                        <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+                            <div>
+                                <strong>${esc(r.storeName)}</strong>
+                                <div style="font-size:0.72rem; color:var(--text-muted);">${esc(r.chain)} · ${esc(r.cluster)} · ${esc(r.owner || 'Sin asignar')}</div>
+                            </div>
+                            <span style="padding:2px 8px; border-radius:999px; font-weight:700; font-size:0.7rem; border:1px solid var(--border-main); white-space:nowrap;">${esc(r.status)}</span>
+                        </div>
+                        <div>
+                            <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Por qué aparece</div>
+                            <div>${esc(r.reason)}</div>
+                            <div style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">${esc(r.paceLabel)} · All ${esc(r.actualAllSellOut ?? 'N/D')}/${esc(r.expectedAllTarget ?? 'N/D')} · X18 ${esc(r.focusSellOut ?? 'N/D')}/${esc(r.expectedFocusTarget ?? r.focusTarget ?? 'N/D')}</div>
+                        </div>
+                        <div>
+                            <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Qué hago ahora</div>
+                            <div style="font-weight:600;">${esc(r.nextAction)}</div>
+                        </div>
+                        <details style="font-size:0.74rem; color:var(--text-muted);">
+                            <summary style="cursor:pointer;">Ver tendencia, grupo e historial</summary>
+                            <div style="margin-top:4px;">Tendencia: ${esc(r.trend)} · Grupo: ${esc(r.peerGroup)}<br>Últ. form.: ${esc(r.lastTraining)} · Próx. evento: ${esc(r.nextPlanned)}</div>
+                        </details>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button type="button" class="btn-secondary si-manage-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Gestionar caso</button>
+                            <button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Proponer apoyo en ruta</button>
+                        </div>
+                    </article>
+                `).join('');
+        }
+
         const routePlan = engine.buildWeeklyRouteProposal({
-            inboxRows: result.rows,
-            existingAgenda: siState.calendarEvents
+            inboxRows: filteredRows,
+            existingAgenda: siState.calendarEvents,
+            blockedDays: siState.blockedDays,
+            trainerId: trainerFilter,
+            calendarBaseUrl: siState.calendarWebUrl,
+            agendaConnected: siState.agendaConnected
         });
+        const agendaWarn = document.getElementById('siAgendaWarning');
+        if (agendaWarn) {
+            if (siState.mode === 'private' && !routePlan.agendaConnected) {
+                agendaWarn.hidden = false;
+                agendaWarn.innerHTML = '<strong>Agenda real de Calendario Xiaomi no conectada todavía:</strong> despliega <code>backend/Code.gs</code> (V55.4) y <code>Calendario Xiaomi/apps-script/Code.gs</code> (v74) para cruzar la agenda real de cada formador antes de aprobar rutas.';
+            } else {
+                agendaWarn.hidden = true;
+            }
+        }
         const compEl = document.getElementById('siRouteComparison');
         if (compEl) {
+            const agendaListHtml = (routePlan.beforeSummary.trainerEvents || []).length > 0
+                ? `<ul style="margin:6px 0 0; padding-left:16px; font-size:0.74rem; color:var(--text-muted);">${routePlan.beforeSummary.trainerEvents.slice(0, 6).map(ev => `<li><strong>${esc(ev.date)}</strong> ${ev.startTime ? esc(ev.startTime) : ''} · [${esc(ev.memberId)}] ${esc(ev.title)}${ev.tentative ? ' <em>(Tentativa)</em>' : ''}</li>`).join('')}</ul>`
+                : `<div style="margin-top:4px; font-size:0.74rem; color:var(--text-muted);">Sin eventos próximos registrados en Calendario Xiaomi para este filtro.</div>`;
             compEl.innerHTML = `
                 <div style="padding:12px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main);">
-                    <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Antes (Agenda actual)</div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Antes (Agenda en Calendario Xiaomi${routePlan.agendaConnected ? '' : ' · sin conexión'})</div>
+                        <a href="${esc(siState.calendarWebUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="font-size:0.7rem; padding:3px 8px; text-decoration:none;">Abrir Calendario Xiaomi</a>
+                    </div>
                     <div style="margin-top:6px; font-size:0.85rem;">Visitas agendadas: <strong>${routePlan.beforeSummary.scheduledVisits}</strong> · Prioritarias cubiertas: <strong>${routePlan.beforeSummary.priorityCoveredBefore}</strong></div>
+                    ${agendaListHtml}
                 </div>
                 <div style="padding:12px; border-radius:12px; border:1px solid var(--xiaomi-orange); background:var(--bg-main);">
                     <div style="font-size:0.7rem; color:var(--xiaomi-orange); text-transform:uppercase; font-weight:700;">Después (Ruta propuesta en borrador)</div>
@@ -2387,16 +2529,19 @@ function initStoreInsightPanel() {
         }
         const draftsEl = document.getElementById('siDraftRoutes');
         if (draftsEl) {
+            const canApprove = siState.mode === 'synthetic' || routePlan.canApproveRoutes;
             draftsEl.innerHTML = routePlan.drafts.length === 0
                 ? '<div style="padding:12px; color:var(--text-muted);">No hay borradores propuestos para este corte.</div>'
                 : routePlan.drafts.map(d => `
                     <div style="padding:12px; border-radius:12px; border:1px solid var(--border-main); display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center;">
                         <div style="font-size:0.8rem;">
                             <div><span style="font-weight:700; color:var(--xiaomi-orange);">[TENTATIVA · BORRADOR]</span> <strong>${esc(d.storeName)}</strong> (${esc(d.cluster)})</div>
-                            <div style="margin-top:4px;"><strong>Modalidad:</strong> ${esc(d.modality)} · <strong>Duración:</strong> ${esc(d.durationMin)} min · <strong>Revisita:</strong> ${esc(d.reviewDate)}</div>
+                            <div style="margin-top:4px;"><strong>Fecha propuesta:</strong> ${esc(d.suggestedDate)} · <strong>Modalidad:</strong> ${esc(d.modality)} · <strong>Duración:</strong> ${esc(d.durationMin)} min · <strong>Revisita:</strong> ${esc(d.reviewDate)}</div>
                             <div style="color:var(--text-muted); margin-top:2px;"><strong>Motivo:</strong> ${esc(d.reason)} · <strong>Material:</strong> ${esc(d.material)}</div>
                         </div>
-                        <a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.75rem; padding:6px 12px; text-decoration:none;">Confirmar borrador en Calendario</a>
+                        ${canApprove
+                            ? `<a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.75rem; padding:6px 12px; text-decoration:none;">Confirmar borrador en Calendario</a>`
+                            : `<button type="button" disabled class="btn-secondary" style="font-size:0.75rem; padding:6px 12px; opacity:0.6; cursor:not-allowed;" title="Conecta Calendario Xiaomi v74 para aprobar rutas">Pendiente de agenda real</button>`}
                     </div>
                 `).join('');
         }
@@ -2435,7 +2580,7 @@ function initStoreInsightPanel() {
         });
     });
 
-    ['siChainFilter', 'siCutoffSelect', 'siStatusFilter'].forEach(id => {
+    ['siTrainerFilter', 'siChainFilter', 'siCutoffSelect', 'siStatusFilter'].forEach(id => {
         document.getElementById(id)?.addEventListener('change', renderAll);
     });
 
@@ -2515,8 +2660,17 @@ function initStoreInsightPanel() {
         try {
             const text = await file.text();
             const rows = engine.parseSalesCsv(text);
-            const batch = engine.importSalesBatch({ snapshots: siState.snapshots }, { sourceSheet: file.name, rows });
+            const baseSnapshots = siState.mode === 'private' ? siState.snapshots : [];
+            const batch = engine.importSalesBatch({ snapshots: baseSnapshots }, { sourceSheet: file.name, rows });
             if (batch.status === 'ok') {
+                if (siState.mode === 'synthetic') {
+                    siState.storeMap = [];
+                    siState.cases = [];
+                    siState.completedReports = [];
+                    siState.calendarEvents = [];
+                    siState.blockedDays = {};
+                    siState.agendaConnected = false;
+                }
                 siState.mode = 'private';
                 siState.snapshots = batch.snapshots;
                 siState.lastAudit = batch.audit;
@@ -2525,6 +2679,36 @@ function initStoreInsightPanel() {
             }
         } catch (err) {
             if (window.showToast) window.showToast('Error CSV', 'El archivo no cumple el esquema esperado; se mantiene el último corte válido.');
+        }
+    });
+
+    const loadSyntheticDemo = async () => {
+        const demo = buildDemoSeed();
+        siState.mode = 'synthetic';
+        siState.agendaConnected = true;
+        siState.storeMap = demo.storeMap;
+        siState.cases = demo.cases;
+        siState.completedReports = demo.completedReports;
+        siState.calendarEvents = demo.calendarEvents;
+        siState.blockedDays = demo.blockedDays;
+        try {
+            const res = await fetch('./data/store_insight_pilot_synthetic.csv', { cache: 'no-store' });
+            if (res.ok) {
+                const csv = await res.text();
+                const batch = engine.importSalesBatch({ snapshots: [] }, { sourceSheet: 'DEMO_SYNTHETIC', rows: engine.parseSalesCsv(csv) });
+                siState.snapshots = batch.snapshots;
+                siState.lastAudit = batch.audit;
+            }
+        } catch (_) {}
+        renderAll();
+    };
+
+    document.getElementById('siToggleDemoBtn')?.addEventListener('click', () => {
+        if (siState.mode === 'private') {
+            loadSyntheticDemo();
+        } else if (privateSnapshotCache) {
+            applyPrivatePayload(privateSnapshotCache);
+            renderAll();
         }
     });
 
@@ -2546,19 +2730,14 @@ function initStoreInsightPanel() {
             if (res && res.status === 'success') {
                 const remote = await window.api.getStoreInsightState();
                 if (remote && remote.status === 'success') {
-                    siState.mode = 'private';
-                    if (Array.isArray(remote.snapshots)) siState.snapshots = remote.snapshots;
-                    if (Array.isArray(remote.storeMap) && remote.storeMap.length > 0) siState.storeMap = remote.storeMap;
-                    if (Array.isArray(remote.cases)) siState.cases = remote.cases;
-                    if (Array.isArray(remote.completedReports)) siState.completedReports = remote.completedReports;
-                    siState.lastAudit = res.audit || null;
+                    applyPrivatePayload(remote, res.audit || null);
                 }
                 if (metaEl && res.meta) {
-                    metaEl.textContent = `W${res.meta.week} (${res.meta.daysReported} días) · ${res.meta.rowsImported} filas`;
+                    metaEl.textContent = `W${res.meta.week} (${res.meta.daysReported ?? 'sin confirmar'} días) · ${res.meta.rowsImported} filas`;
                 }
                 if (urlInput) urlInput.value = '';
                 renderAll();
-                if (window.showToast) window.showToast('Google Sheet sincronizado', `Corte W${res.meta?.week || ''} (${res.meta?.daysReported || 7} días) actualizado sin duplicados.`);
+                if (window.showToast) window.showToast('Google Sheet sincronizado', `Corte W${res.meta?.week || ''} actualizado sin duplicados.`);
             } else {
                 if (window.showToast) window.showToast('Error al sincronizar', res?.message || 'Se mantiene el último corte válido.');
             }
@@ -2575,30 +2754,17 @@ function initStoreInsightPanel() {
                 const remote = await window.api.getStoreInsightState();
                 const metaEl = document.getElementById('siSyncMeta');
                 if (metaEl && remote?.lastSyncMeta) {
-                    metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported} días) · Auto viernes 08:30`;
+                    metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported ?? 'sin confirmar'} días) · Auto viernes 08:30`;
                 } else if (metaEl && remote?.sourceConfigured) {
                     metaEl.textContent = 'Conectado automáticamente · sync cada viernes 08:30';
                 }
                 if (remote && remote.status === 'success' && Array.isArray(remote.snapshots) && remote.snapshots.length > 0) {
-                    siState.mode = 'private';
-                    siState.snapshots = remote.snapshots;
-                    if (Array.isArray(remote.storeMap) && remote.storeMap.length > 0) siState.storeMap = remote.storeMap;
-                    if (Array.isArray(remote.cases) && remote.cases.length > 0) siState.cases = remote.cases;
-                    if (Array.isArray(remote.completedReports)) siState.completedReports = remote.completedReports;
+                    applyPrivatePayload(remote);
                     renderAll();
                     return;
                 }
             }
         } catch (_) {}
-        try {
-            const res = await fetch('./data/store_insight_pilot_synthetic.csv', { cache: 'no-store' });
-            if (res.ok) {
-                const csv = await res.text();
-                const batch = engine.importSalesBatch({ snapshots: [] }, { sourceSheet: 'DEMO_SYNTHETIC', rows: engine.parseSalesCsv(csv) });
-                siState.snapshots = batch.snapshots;
-                siState.lastAudit = batch.audit;
-            }
-        } catch (_) {}
-        renderAll();
+        await loadSyntheticDemo();
     })();
 }

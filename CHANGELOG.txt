@@ -1,6 +1,19 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.2
+Versión revisada: 55.4
 Fecha: 21/12/2026
+
+VERSIÓN 55.4
+- Conexión completa por formador con Calendario Xiaomi (`https://vicpra23.github.io/Calendario-Xiaomi/`):
+  * Añadida normalización de alias de formador (`TM ↔ TM1`, `TL ↔ TL1`, `TB ↔ TB1`, `TS ↔ TS1`, `TN ↔ TN1`, `David`, `COORD`) en `storeInsightEngine.js` y filtrado por formador en la bandeja y en la propuesta de ruta (`#siTrainerFilter`, preseleccionado automáticamente para cada formador no Admin).
+  * `buildWeeklyRouteProposal` agrupa nuevas visitas en días con visitas de la misma zona/clúster o menor carga (`<2` paradas), respeta `blockedDays` normalizados y expone la agenda real del formador en «Antes (Agenda en Calendario Xiaomi)» con acceso directo al calendario.
+  * `_fetchCalendarioWeeklyContext` en `backend/Code.gs` filtra la ventana móvil (`-14..+35` días), limpia correos del listado de equipo y soporta tanto `v73` como `v74` de Calendario Xiaomi.
+
+VERSIÓN 55.3
+- Corrección de auditoría Store Insight (`src/services/storeInsightEngine.js`, `backend/Code.gs`, `src/views/Dashboard.js`, `index.html`, `src/main.js`):
+  * Consistencia única de objetivo acumulado en ficha, alerta, tendencia y grupo comparable; si los días del corte no se pueden verificar, muestra «Corte sin confirmar» en lugar de asumir 7 días.
+  * Ordenación y continuidad de cortes por año y semana ISO (`2026-W52` → `2027-W01`) y ventana reciente configurable.
+  * Conexión real de lectura con `Calendario Xiaomi` (`?action=weeklyContext`), fechas dinámicas desde el corte respetando festivos/vacaciones y bloqueo de aprobación si la agenda real no está conectada.
+  * Separación estricta entre demo sintética y datos reales, acceso directo a «Tiendas a revisar» desde la navegación/cabecera y tarjetas móviles de 3 campos (Tienda · Por qué aparece · Qué hago ahora).
 
 VERSIÓN 55.2
 - Automatización completa del Google Sheet semanal (`backend/Code.gs`, `src/views/Dashboard.js`): integrado el identificador del Google Sheet semanal directamente en `CONFIG.SALES_SOURCE_SS_ID` del backend Apps Script para que no requiera pegarse manualmente. Incluye sincronización inicial automática si `SALES_SNAPSHOTS` está vacío, refresco automático los viernes al abrir el módulo o mediante el trigger programado `runFridayRouteSync` (cada viernes a las 08:30), manteniendo el frontend público libre de IDs privados y datos reales.
