@@ -1,6 +1,11 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.5
+Versión revisada: 55.6
 Fecha: 21/12/2026
+
+VERSIÓN 55.6
+- Carga real prioritaria, filtro por Zona y detección inmediata de tiendas bajo objetivo (`api.js`, `Code.gs`, `storeInsightEngine.js`, `Dashboard.js`):
+  * Ampliado timeout de `getStoreInsightState` (90 s) y `syncSalesFromGoogleSheet` (120 s), añadida caché de 5 min en `_fetchCalendarioWeeklyContext`, detección automática de fila de cabeceras en `SO`/`REVENUE`/`Daily-ALL MODELS` y reporte explícito `syncError` si falla el Sheet real (eliminado el fallback silencioso a la demo sintética).
+  * Añadido filtro de **Zona / Región** (`#siRegionFilter`), selector **«Solo tiendas que van mal / a revisar»** (`#siOnlyUnderperforming`) activado por defecto, ordenación por peor % de cumplimiento y selección manual directa de cualquier tienda para proponer ruta (`forcedStoreCodes`).
 
 VERSIÓN 55.5
 - Corrección de arranque del Dashboard (`src/views/Dashboard.js`): pasados `isAdmin` y `currentUser` explícitamente a `initStoreInsightPanel(ctx)` (evitando `ReferenceError: isAdmin is not defined` al montar `#dashboard`) y movida la declaración de `esc` fuera del bloque `try` de `renderDashboard`. Añadida prueba de montaje en vivo en `tests/store-insight.test.cjs`.

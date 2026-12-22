@@ -335,6 +335,12 @@ function renderDashboard(container) {
                     <div id="siChannelBanner" hidden style="margin-bottom:12px; padding:10px 14px; border-radius:12px; border:1px solid #ef4444; background:rgba(239,68,68,0.08); font-size:0.8rem;"></div>
                     <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-bottom:14px;">
                         <div class="form-group" style="margin:0; min-width:150px;">
+                            <label class="form-label" for="siRegionFilter" style="font-size:0.7rem;">Zona / Región</label>
+                            <select id="siRegionFilter" class="form-control" style="height:36px; font-size:0.8rem;">
+                                <option value="ALL">Todas las zonas</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0; min-width:150px;">
                             <label class="form-label" for="siTrainerFilter" style="font-size:0.7rem;">Formador / Agenda</label>
                             <select id="siTrainerFilter" class="form-control" style="height:36px; font-size:0.8rem;">
                                 <option value="ALL">Todos los formadores</option>
@@ -376,7 +382,12 @@ function renderDashboard(container) {
                                 <option value="Cerrado">Cerrado</option>
                             </select>
                         </div>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; cursor:pointer; height:36px; padding:0 4px;">
+                            <input type="checkbox" id="siOnlyUnderperforming" checked>
+                            <span>Solo tiendas que van mal / a revisar</span>
+                        </label>
                     </div>
+                    <div id="siErrorBanner" hidden style="margin-bottom:12px; padding:12px 14px; border-radius:12px; border:1px solid #d97706; background:rgba(217,119,6,0.10); font-size:0.8rem;"></div>
                     <div class="si-desktop-table">
                         <table class="report-table" style="width:100%; border-collapse:collapse; font-size:0.8rem;">
                             <thead style="background:var(--bg-main);">
@@ -2329,26 +2340,50 @@ function initStoreInsightPanel(ctx = {}) {
         }
     }
 
-    const demoSeed = buildDemoSeed();
     let privateSnapshotCache = null;
     let siState = {
-        mode: 'synthetic',
-        agendaConnected: true,
+        mode: 'loading',
+        errorMessage: '',
+        agendaConnected: false,
         calendarWebUrl: 'https://vicpra23.github.io/Calendario-Xiaomi/',
         snapshots: [],
-        storeMap: demoSeed.storeMap,
-        cases: demoSeed.cases,
-        completedReports: demoSeed.completedReports,
-        calendarEvents: demoSeed.calendarEvents,
-        blockedDays: demoSeed.blockedDays,
+        storeMap: [],
+        cases: [],
+        completedReports: [],
+        calendarEvents: [],
+        blockedDays: {},
+        forcedStoreCodes: [],
         lastAudit: null,
         selectedStoreCode: null
+    };
+
+    const regionLabelEs = (reg) => {
+        const r = String(reg || '').trim();
+        const low = r.toLowerCase();
+        if (low === 'center') return 'Centro (Center)';
+        if (low === 'east') return 'Levante (East)';
+        if (low === 'northeast') return 'Noreste (Northeast)';
+        if (low === 'south') return 'Sur (South)';
+        if (low === 'north') return 'Norte (North)';
+        if (low === 'canary islands') return 'Canarias (Canary Islands)';
+        return r;
+    };
+
+    const populateRegionOptions = (snapshots) => {
+        const regSel = document.getElementById('siRegionFilter');
+        if (!regSel) return;
+        const prev = regSel.value || 'ALL';
+        const regions = Array.from(new Set((snapshots || []).map(s => String(s.region || '').trim()).filter(Boolean))).sort();
+        regSel.innerHTML = '<option value="ALL">Todas las zonas</option>' + regions.map(r => `<option value="${esc(r)}">${esc(regionLabelEs(r))}</option>`).join('');
+        regSel.value = regions.includes(prev) ? prev : 'ALL';
     };
 
     const applyPrivatePayload = (remote, auditOverride) => {
         privateSnapshotCache = remote;
         siState.mode = 'private';
+        siState.errorMessage = '';
         siState.snapshots = Array.isArray(remote.snapshots) ? remote.snapshots : [];
+        populateRegionOptions(siState.snapshots);
         siState.storeMap = Array.isArray(remote.storeMap) ? remote.storeMap : [];
         siState.cases = Array.isArray(remote.cases) ? remote.cases : [];
         siState.completedReports = Array.isArray(remote.completedReports) ? remote.completedReports : [];
@@ -2376,17 +2411,35 @@ function initStoreInsightPanel(ctx = {}) {
     const renderAll = () => {
         const modeBadge = document.getElementById('siModeBadge');
         if (modeBadge) {
-            modeBadge.textContent = siState.mode === 'private' ? 'Datos reales (privado)' : 'Demo sintética · CSV';
+            modeBadge.textContent = siState.mode === 'private'
+                ? 'Datos reales (Google Sheet)'
+                : (siState.mode === 'loading' ? 'Cargando datos reales…' : (siState.mode === 'error' ? 'Sin datos reales' : 'Demo sintética · CSV'));
         }
         const toggleDemoBtn = document.getElementById('siToggleDemoBtn');
         if (toggleDemoBtn) {
-            toggleDemoBtn.hidden = !privateSnapshotCache;
-            toggleDemoBtn.textContent = siState.mode === 'private' ? 'Ver demo sintética' : 'Volver a datos reales';
+            toggleDemoBtn.hidden = siState.mode === 'loading';
+            toggleDemoBtn.textContent = siState.mode === 'synthetic'
+                ? (privateSnapshotCache ? 'Volver a datos reales' : 'Reintentar datos reales')
+                : 'Ver demo sintética';
         }
+        const errBanner = document.getElementById('siErrorBanner');
+        if (errBanner) {
+            if (siState.mode === 'error') {
+                errBanner.hidden = false;
+                errBanner.innerHTML = `<strong>No se pudieron cargar los datos reales del Google Sheet:</strong> ${esc(siState.errorMessage || 'Sin filas devueltas por el backend.')}<br><div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;"><button type="button" id="siRetryRealBtn" class="btn-primary" style="font-size:0.75rem; padding:4px 10px;">Reintentar carga real</button><button type="button" id="siFallbackDemoBtn" class="btn-secondary" style="font-size:0.75rem; padding:4px 10px;">Abrir demo sintética</button></div>`;
+                document.getElementById('siRetryRealBtn')?.addEventListener('click', () => loadPrivateState(true));
+                document.getElementById('siFallbackDemoBtn')?.addEventListener('click', () => loadSyntheticDemo());
+            } else {
+                errBanner.hidden = true;
+                errBanner.innerHTML = '';
+            }
+        }
+        const regionFilter = document.getElementById('siRegionFilter')?.value || 'ALL';
         const trainerFilter = document.getElementById('siTrainerFilter')?.value || 'ALL';
         const cutoff = document.getElementById('siCutoffSelect')?.value || 'AUTO';
         const chainFilter = document.getElementById('siChainFilter')?.value || 'ALL';
         const statusFilter = document.getElementById('siStatusFilter')?.value || 'ALL';
+        const onlyUnderperforming = document.getElementById('siOnlyUnderperforming')?.checked !== false;
 
         const evalCfg = {
             focusGama: 'X18_SERIES',
@@ -2415,14 +2468,18 @@ function initStoreInsightPanel(ctx = {}) {
         }
 
         const filteredRows = result.rows.filter(r =>
+            (regionFilter === 'ALL' || String(r.region || '').trim() === regionFilter) &&
             (trainerFilter === 'ALL' || engine.normalizeCalendarMemberId(r.owner) === trainerFilter) &&
             (chainFilter === 'ALL' || r.chain === chainFilter) &&
-            (statusFilter === 'ALL' || r.status === statusFilter)
+            (statusFilter === 'ALL' || r.status === statusFilter) &&
+            (!onlyUnderperforming || r.isUnderperforming || r.status === 'Acción formativa' || r.status === 'Validar con tienda' || r.status === 'Escalado stock')
         );
 
         const tbody = document.getElementById('siInboxBody');
         if (tbody) {
-            if (filteredRows.length === 0) {
+            if (siState.mode === 'loading') {
+                tbody.innerHTML = '<tr><td colspan="8" style="padding:16px; text-align:center; color:var(--text-muted);">Cargando datos reales del Google Sheet semanal…</td></tr>';
+            } else if (filteredRows.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="8" style="padding:16px; text-align:center; color:var(--text-muted);">Sin tiendas que coincidan con el filtro actual.</td></tr>';
             } else {
                 tbody.innerHTML = filteredRows.map(r => `
@@ -2460,7 +2517,9 @@ function initStoreInsightPanel(ctx = {}) {
 
         const mobileCards = document.getElementById('siInboxMobileCards');
         if (mobileCards) {
-            mobileCards.innerHTML = filteredRows.length === 0
+            mobileCards.innerHTML = siState.mode === 'loading'
+                ? '<div style="padding:14px; text-align:center; color:var(--text-muted); font-size:0.8rem;">Cargando datos reales del Google Sheet semanal…</div>'
+                : (filteredRows.length === 0
                 ? '<div style="padding:14px; text-align:center; color:var(--text-muted); font-size:0.8rem;">Sin tiendas que coincidan con el filtro actual.</div>'
                 : filteredRows.map(r => `
                     <article style="padding:12px; border-radius:12px; border:1px solid var(--border-main); background:var(--bg-main); font-size:0.82rem; display:flex; flex-direction:column; gap:8px;">
@@ -2489,7 +2548,7 @@ function initStoreInsightPanel(ctx = {}) {
                             <button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Proponer apoyo en ruta</button>
                         </div>
                     </article>
-                `).join('');
+                `).join(''));
         }
 
         const routePlan = engine.buildWeeklyRouteProposal({
@@ -2497,6 +2556,7 @@ function initStoreInsightPanel(ctx = {}) {
             existingAgenda: siState.calendarEvents,
             blockedDays: siState.blockedDays,
             trainerId: trainerFilter,
+            forcedStoreCodes: siState.forcedStoreCodes,
             calendarBaseUrl: siState.calendarWebUrl,
             agendaConnected: siState.agendaConnected
         });
@@ -2583,7 +2643,7 @@ function initStoreInsightPanel(ctx = {}) {
         });
     });
 
-    ['siTrainerFilter', 'siChainFilter', 'siCutoffSelect', 'siStatusFilter'].forEach(id => {
+    ['siRegionFilter', 'siTrainerFilter', 'siChainFilter', 'siCutoffSelect', 'siStatusFilter', 'siOnlyUnderperforming'].forEach(id => {
         document.getElementById(id)?.addEventListener('change', renderAll);
     });
 
@@ -2604,6 +2664,11 @@ function initStoreInsightPanel(ctx = {}) {
         }
         const routeBtn = e.target.closest('.si-route-btn');
         if (routeBtn) {
+            const code = routeBtn.dataset.code;
+            if (code && !siState.forcedStoreCodes.includes(code)) {
+                siState.forcedStoreCodes.push(code);
+                renderAll();
+            }
             section.querySelector('.si-tab-btn[data-si-tab="route"]')?.click();
             return;
         }
@@ -2688,6 +2753,7 @@ function initStoreInsightPanel(ctx = {}) {
     const loadSyntheticDemo = async () => {
         const demo = buildDemoSeed();
         siState.mode = 'synthetic';
+        siState.errorMessage = '';
         siState.agendaConnected = true;
         siState.storeMap = demo.storeMap;
         siState.cases = demo.cases;
@@ -2701,17 +2767,49 @@ function initStoreInsightPanel(ctx = {}) {
                 const batch = engine.importSalesBatch({ snapshots: [] }, { sourceSheet: 'DEMO_SYNTHETIC', rows: engine.parseSalesCsv(csv) });
                 siState.snapshots = batch.snapshots;
                 siState.lastAudit = batch.audit;
+                populateRegionOptions(siState.snapshots);
             }
         } catch (_) {}
         renderAll();
     };
 
+    const loadPrivateState = async (showErrors = true) => {
+        siState.mode = 'loading';
+        siState.errorMessage = '';
+        renderAll();
+        try {
+            if (!window.api?.getStoreInsightState) {
+                throw new Error('Cliente API no disponible.');
+            }
+            const remote = await window.api.getStoreInsightState();
+            const metaEl = document.getElementById('siSyncMeta');
+            if (metaEl && remote?.lastSyncMeta) {
+                metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported ?? 'sin confirmar'} días) · Auto viernes 08:30`;
+            } else if (metaEl && remote?.sourceConfigured) {
+                metaEl.textContent = 'Conectado automáticamente · sync cada viernes 08:30';
+            }
+            if (remote && remote.status === 'success' && Array.isArray(remote.snapshots) && remote.snapshots.length > 0) {
+                applyPrivatePayload(remote);
+                renderAll();
+                return;
+            }
+            siState.mode = 'error';
+            siState.errorMessage = remote?.syncError || remote?.message || 'El backend devolvió 0 filas de ventas. Comprueba permisos del Google Sheet semanal o que esté guardado en formato Google Sheets.';
+        } catch (err) {
+            siState.mode = 'error';
+            siState.errorMessage = showErrors ? (err.message || 'Error al consultar datos reales.') : 'Error de conexión.';
+        }
+        renderAll();
+    };
+
     document.getElementById('siToggleDemoBtn')?.addEventListener('click', () => {
-        if (siState.mode === 'private') {
+        if (siState.mode !== 'synthetic') {
             loadSyntheticDemo();
         } else if (privateSnapshotCache) {
             applyPrivatePayload(privateSnapshotCache);
             renderAll();
+        } else {
+            loadPrivateState(true);
         }
     });
 
@@ -2751,23 +2849,5 @@ function initStoreInsightPanel(ctx = {}) {
         }
     });
 
-    (async () => {
-        try {
-            if (window.api?.getStoreInsightState) {
-                const remote = await window.api.getStoreInsightState();
-                const metaEl = document.getElementById('siSyncMeta');
-                if (metaEl && remote?.lastSyncMeta) {
-                    metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported ?? 'sin confirmar'} días) · Auto viernes 08:30`;
-                } else if (metaEl && remote?.sourceConfigured) {
-                    metaEl.textContent = 'Conectado automáticamente · sync cada viernes 08:30';
-                }
-                if (remote && remote.status === 'success' && Array.isArray(remote.snapshots) && remote.snapshots.length > 0) {
-                    applyPrivatePayload(remote);
-                    renderAll();
-                    return;
-                }
-            }
-        } catch (_) {}
-        await loadSyntheticDemo();
-    })();
+    loadPrivateState(true);
 }

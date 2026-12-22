@@ -339,3 +339,29 @@ test('V55.5: initStoreInsightPanel mounts without ReferenceError for Admin and T
     const trainerEls = runMount({ user: 'TM', role: 'User' }, { isAdmin: false, currentUser: 'TM' });
     assert.equal(trainerEls.get('siTrainerFilter').value, 'TM1');
 });
+
+test('V55.6: single-cut severe deviation flags underperforming stores worst-first, supports forcedStoreCodes, and Dashboard avoids silent demo fallback', () => {
+    const evalRes = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-GOOD', chain: 'MM', storeName: 'MM Bien', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 10, sellOut: 9, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-BAD', chain: 'ECI', storeName: 'ECI Mal', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 10, sellOut: 1, daysReported: 7, owner: 'TM1' }
+        ]
+    });
+    assert.equal(evalRes.rows[0].storeCode, 'DEMO-BAD', 'Worst store must sort first');
+    assert.equal(evalRes.rows[0].isUnderperforming, true);
+    assert.equal(evalRes.rows[0].status, 'Validar con tienda');
+    assert.equal(evalRes.rows[1].isUnderperforming, false);
+
+    const routeForced = engine.buildWeeklyRouteProposal({
+        inboxRows: evalRes.rows,
+        forcedStoreCodes: ['DEMO-GOOD'],
+        agendaConnected: true
+    });
+    assert.ok(routeForced.drafts.some(d => d.storeCode === 'DEMO-GOOD'), 'forcedStoreCodes must allow adding any chosen store to route');
+
+    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    assert.ok(dashCode.includes("mode: 'loading'"), 'Must start in loading mode instead of synthetic demo');
+    assert.ok(dashCode.includes('siRegionFilter'), 'Must expose region filter');
+    assert.ok(dashCode.includes('siOnlyUnderperforming'), 'Must expose underperforming filter');
+    assert.ok(dashCode.includes('siErrorBanner'), 'Must show explicit error banner instead of silent demo fallback');
+});

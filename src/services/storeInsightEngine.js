@@ -548,6 +548,23 @@
             const activeCase = item.activeCase;
             const activeCutPace = item.latestFocus ? item.paceFocus : item.paceAll;
 
+            const allPct = (item.latestAll && item.paceAll.cutConfirmed && item.paceAll.expectedTarget > 0 && item.latestAll.sellOut !== null)
+                ? Math.round((item.latestAll.sellOut / item.paceAll.expectedTarget) * 100)
+                : null;
+            const focusPct = (item.latestFocus && item.paceFocus.cutConfirmed && item.paceFocus.expectedTarget > 0 && focusSo !== null)
+                ? Math.round((focusSo / item.paceFocus.expectedTarget) * 100)
+                : null;
+            const focusGap = (item.latestFocus && item.paceFocus.cutConfirmed && item.paceFocus.expectedTarget !== null && focusSo !== null)
+                ? Math.round((focusSo - item.paceFocus.expectedTarget) * 10) / 10
+                : null;
+            const isUnderperforming = Boolean(
+                activeCutPace.cutConfirmed && activeCutPace.paceCalibrated && (
+                    (focusPct !== null && focusTgt >= cfg.minTarget && (focusSo / item.paceFocus.expectedTarget) < cfg.alertThreshold)
+                    || (allPct !== null && item.latestAll?.target >= cfg.minTarget && (item.latestAll.sellOut / item.paceAll.expectedTarget) < cfg.alertThreshold)
+                )
+            );
+            const activePct = focusPct !== null ? focusPct : allPct;
+
             let status = 'Validar con tienda';
             let reason = 'Falta validar contexto en tienda (stock, promo/precio, exposición).';
             let nextAction = 'Llamada rápida: validar stock y exposición';
@@ -608,6 +625,12 @@
                 nextAction = 'Validar con tienda (10 min remoto)';
                 supportType = 'remote';
                 priorityRank = 2;
+            } else if (activePct !== null && activePct < 70) {
+                status = 'Validar con tienda';
+                reason = `Desviación fuerte en el corte actual (${activePct}% del objetivo acumulado); comprobar stock, promo y exposición antes de formar.`;
+                nextAction = 'Validar con tienda (10 min remoto)';
+                supportType = 'remote';
+                priorityRank = 2;
             } else {
                 status = 'En seguimiento';
                 reason = 'Desviación puntual sin persistencia de 2 cortes comparables.';
@@ -628,6 +651,10 @@
                 expectedAllTarget: item.paceAll.expectedTarget,
                 actualAllSellOut: item.latestAll?.sellOut ?? null,
                 expectedFocusTarget: item.paceFocus.expectedTarget,
+                allPct,
+                focusPct,
+                focusGap,
+                isUnderperforming,
                 cutConfirmed: activeCutPace.cutConfirmed,
                 paceLabel: activeCutPace.paceLabel,
                 focusTarget: focusTgt ?? null,
@@ -645,7 +672,7 @@
                 caseId: activeCase?.caseId || `CASE-${item.storeCode}-${cfg.focusGama}`,
                 observableBehavior: activeCase?.observableBehavior || ''
             };
-        }).sort((a, b) => a.priorityRank - b.priorityRank || a.storeName.localeCompare(b.storeName));
+        }).sort((a, b) => a.priorityRank - b.priorityRank || ((a.focusPct ?? a.allPct ?? 999) - (b.focusPct ?? b.allPct ?? 999)) || a.storeName.localeCompare(b.storeName));
 
         return { rows, channelReviews };
     }
@@ -695,6 +722,7 @@
             return true;
         }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
+        const forcedSet = new Set((opts?.forcedStoreCodes || []).map(c => normalizeStoreCode(c)).filter(Boolean));
         const drafts = [];
         let remoteCount = 0;
         let leveragedCount = 0;
@@ -703,7 +731,8 @@
         inboxRows.forEach(row => {
             const memberId = normalizeCalendarMemberId(row.owner || defaultTrainerId) || defaultTrainerId;
             if (trainerFilter && memberId !== trainerFilter) return;
-            if (row.supportType === 'none' || row.supportType === 'blocked') return;
+            const isForced = forcedSet.has(row.storeCode);
+            if (!isForced && (row.supportType === 'none' || row.supportType === 'blocked')) return;
 
             const memberBlocked = blockedForMember(memberId);
             const memberAgenda = upcomingAgenda.filter(ev => normalizeCalendarMemberId(ev.memberId) === memberId);

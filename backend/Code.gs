@@ -21,7 +21,7 @@ const CONFIG = {
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
   CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
   CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
-  VERSION: "V55.4",
+  VERSION: "V55.6",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -3923,6 +3923,7 @@ function getStoreInsightState(p, session) {
     } catch (metaErr) {}
 
     let snapshots = toObjects(snapSheet);
+    let syncError = "";
     const todayIso = Utilities ? (function() { const d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); })() : "";
     const isFriday = (new Date()).getDay() === 5;
     const syncedToday = lastSyncMeta && String(lastSyncMeta.at || "").slice(0, 10) === todayIso;
@@ -3933,8 +3934,12 @@ function getStoreInsightState(p, session) {
           snapshots = toObjects(snapSheet);
           const rawMetaAfter = props.getProperty("SALES_LAST_SYNC_META");
           if (rawMetaAfter) lastSyncMeta = JSON.parse(rawMetaAfter);
+        } else if (autoRes && autoRes.message) {
+          syncError = autoRes.message;
         }
-      } catch (autoErr) {}
+      } catch (autoErr) {
+        syncError = autoErr.toString();
+      }
     }
 
     const storeMap = toObjects(mapSheet);
@@ -3975,6 +3980,7 @@ function getStoreInsightState(p, session) {
     return {
       status: "success",
       sourceConfigured: Boolean(effectiveSourceId),
+      syncError: syncError,
       lastSyncMeta: lastSyncMeta,
       agendaConnected: calCtx.agendaConnected,
       calendarEvents: calCtx.calendarEvents,
@@ -4109,7 +4115,13 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
   try {
     const vals = dailySheet.getDataRange().getValues();
     if (!vals || vals.length < 3) return null;
-    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    let hdrIdx = -1;
+    for (let i = 0; i < Math.min(vals.length, 8); i++) {
+      const rowUp = vals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("MONDAY") !== -1 && rowUp.indexOf("SUNDAY") !== -1) { hdrIdx = i; break; }
+    }
+    if (hdrIdx === -1) return null;
+    const hdr = vals[hdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
     if (dayCols.some(function(c) { return c === -1; })) return null;
@@ -4118,7 +4130,7 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
     for (let d = 0; d < dayCols.length; d++) {
       const colIdx = dayCols[d];
       let hasSales = false;
-      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+      for (let r = hdrIdx + 1; r < Math.min(vals.length, hdrIdx + 25); r++) {
         const val = Number(vals[r][colIdx]);
         if (!isNaN(val) && val > 0) { hasSales = true; break; }
       }
@@ -4136,6 +4148,14 @@ function _fetchCalendarioWeeklyContext(storeMap) {
   if (!baseUrl || typeof UrlFetchApp === "undefined") {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
+  const cache = CacheService.getScriptCache();
+  try {
+    const cachedRaw = cache.get("CAL_WEEKLY_CTX_V1");
+    if (cachedRaw) {
+      const cachedParsed = JSON.parse(cachedRaw);
+      if (cachedParsed && cachedParsed.agendaConnected) return cachedParsed;
+    }
+  } catch (cacheReadErr) {}
   try {
     const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
     const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
@@ -4189,7 +4209,9 @@ function _fetchCalendarioWeeklyContext(storeMap) {
       ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
       : [];
 
-    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    const out = { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    try { cache.put("CAL_WEEKLY_CTX_V1", JSON.stringify(out), 300); } catch (cacheWriteErr) {}
+    return out;
   } catch (e) {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
@@ -4209,10 +4231,16 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const hasTitleWeek = Boolean(weekMatch);
   let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
+  let revVals = null;
+  let revSubIdx = -1;
   if (revSheet) {
-    const revVals = revSheet.getDataRange().getValues();
-    if (revVals.length >= 4) {
-      const wRow = revVals[1];
+    revVals = revSheet.getDataRange().getValues();
+    for (let i = 0; i < Math.min(revVals.length, 6); i++) {
+      const rowUp = revVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("STORE CODE") !== -1 && rowUp.indexOf("REVENUE") !== -1) { revSubIdx = i; break; }
+    }
+    if (revSubIdx >= 1) {
+      const wRow = revVals[revSubIdx - 1];
       for (let c = 0; c < wRow.length; c++) {
         const lbl = String(wRow[c] || "").trim().toUpperCase();
         const wm = lbl.match(/^W(\d{1,2})$/);
@@ -4242,10 +4270,19 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const rows = [];
   const storesMeta = {};
 
-  // 1. Parse current week from SO by header labels
+  // 1. Parse current week from SO by header labels (auto-detect header row)
   const soVals = soSheet.getDataRange().getValues();
   if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
-  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  let soHdrIdx = -1;
+  for (let i = 0; i < Math.min(soVals.length, 8); i++) {
+    const rowUp = soVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    if (rowUp.indexOf("STORE CODE") !== -1 && (rowUp.indexOf("RETAILER") !== -1 || rowUp.some(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; }))) {
+      soHdrIdx = i;
+      break;
+    }
+  }
+  if (soHdrIdx === -1) throw new Error("No se encontró la fila de cabeceras en la pestaña 'SO'.");
+  const soHdr = soVals[soHdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
   const cCode = soHdr.indexOf("STORE CODE");
   const cRet = soHdr.indexOf("RETAILER");
   const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
@@ -4259,7 +4296,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
     throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
   }
 
-  for (let r = 2; r < soVals.length; r++) {
+  for (let r = soHdrIdx + 1; r < soVals.length; r++) {
     const row = soVals[r];
     const code = String(row[cCode] || "").trim().toUpperCase();
     const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
@@ -4289,16 +4326,15 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   }
 
   // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
-  if (revSheet && revBlocks.length > 0) {
-    const revVals = revSheet.getDataRange().getValues();
-    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  if (revSheet && revVals && revSubIdx !== -1 && revBlocks.length > 0) {
+    const revSub = revVals[revSubIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const rCodeCol = revSub.indexOf("STORE CODE");
     const rRetCol = revSub.indexOf("RETAILER");
     const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
     const rRegCol = revSub.indexOf("REGION");
 
     if (rCodeCol !== -1) {
-      for (let r = 3; r < revVals.length; r++) {
+      for (let r = revSubIdx + 1; r < revVals.length; r++) {
         const row = revVals[r];
         const code = String(row[rCodeCol] || "").trim().toUpperCase();
         const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
@@ -4341,7 +4377,23 @@ function syncSalesFromGoogleSheet(req, session) {
       props.setProperty("SALES_SOURCE_SS_ID", providedId);
     }
 
-    const sourceSs = SpreadsheetApp.openById(ssId);
+    let sourceSs;
+    try {
+      sourceSs = SpreadsheetApp.openById(ssId);
+    } catch (openErr) {
+      if (typeof DriveApp !== "undefined") {
+        try {
+          const f = DriveApp.getFileById(ssId);
+          const mime = f.getMimeType();
+          if (mime && mime !== "application/vnd.google-apps.spreadsheet") {
+            throw new Error("El archivo en Drive es un Excel (.xlsx) sin convertir (" + mime + "). Ábrelo en Google Drive y pulsa 'Archivo → Guardar como Hoja de cálculo de Google'.");
+          }
+        } catch (drvErr) {
+          if (String(drvErr.message || "").indexOf("Guardar como Hoja de cálculo") !== -1) throw drvErr;
+        }
+      }
+      throw openErr;
+    }
     const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
     if (!extracted.rows || extracted.rows.length === 0) {
       throw new Error("No se extrajeron filas válidas del Google Sheet.");
@@ -4477,7 +4529,13 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
   try {
     const vals = dailySheet.getDataRange().getValues();
     if (!vals || vals.length < 3) return null;
-    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    let hdrIdx = -1;
+    for (let i = 0; i < Math.min(vals.length, 8); i++) {
+      const rowUp = vals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("MONDAY") !== -1 && rowUp.indexOf("SUNDAY") !== -1) { hdrIdx = i; break; }
+    }
+    if (hdrIdx === -1) return null;
+    const hdr = vals[hdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
     if (dayCols.some(function(c) { return c === -1; })) return null;
@@ -4486,7 +4544,7 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
     for (let d = 0; d < dayCols.length; d++) {
       const colIdx = dayCols[d];
       let hasSales = false;
-      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+      for (let r = hdrIdx + 1; r < Math.min(vals.length, hdrIdx + 25); r++) {
         const val = Number(vals[r][colIdx]);
         if (!isNaN(val) && val > 0) { hasSales = true; break; }
       }
@@ -4504,6 +4562,14 @@ function _fetchCalendarioWeeklyContext(storeMap) {
   if (!baseUrl || typeof UrlFetchApp === "undefined") {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
+  const cache = CacheService.getScriptCache();
+  try {
+    const cachedRaw = cache.get("CAL_WEEKLY_CTX_V1");
+    if (cachedRaw) {
+      const cachedParsed = JSON.parse(cachedRaw);
+      if (cachedParsed && cachedParsed.agendaConnected) return cachedParsed;
+    }
+  } catch (cacheReadErr) {}
   try {
     const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
     const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
@@ -4557,7 +4623,9 @@ function _fetchCalendarioWeeklyContext(storeMap) {
       ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
       : [];
 
-    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    const out = { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    try { cache.put("CAL_WEEKLY_CTX_V1", JSON.stringify(out), 300); } catch (cacheWriteErr) {}
+    return out;
   } catch (e) {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
@@ -4577,10 +4645,16 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const hasTitleWeek = Boolean(weekMatch);
   let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
+  let revVals = null;
+  let revSubIdx = -1;
   if (revSheet) {
-    const revVals = revSheet.getDataRange().getValues();
-    if (revVals.length >= 4) {
-      const wRow = revVals[1];
+    revVals = revSheet.getDataRange().getValues();
+    for (let i = 0; i < Math.min(revVals.length, 6); i++) {
+      const rowUp = revVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("STORE CODE") !== -1 && rowUp.indexOf("REVENUE") !== -1) { revSubIdx = i; break; }
+    }
+    if (revSubIdx >= 1) {
+      const wRow = revVals[revSubIdx - 1];
       for (let c = 0; c < wRow.length; c++) {
         const lbl = String(wRow[c] || "").trim().toUpperCase();
         const wm = lbl.match(/^W(\d{1,2})$/);
@@ -4610,10 +4684,19 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const rows = [];
   const storesMeta = {};
 
-  // 1. Parse current week from SO by header labels
+  // 1. Parse current week from SO by header labels (auto-detect header row)
   const soVals = soSheet.getDataRange().getValues();
   if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
-  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  let soHdrIdx = -1;
+  for (let i = 0; i < Math.min(soVals.length, 8); i++) {
+    const rowUp = soVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    if (rowUp.indexOf("STORE CODE") !== -1 && (rowUp.indexOf("RETAILER") !== -1 || rowUp.some(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; }))) {
+      soHdrIdx = i;
+      break;
+    }
+  }
+  if (soHdrIdx === -1) throw new Error("No se encontró la fila de cabeceras en la pestaña 'SO'.");
+  const soHdr = soVals[soHdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
   const cCode = soHdr.indexOf("STORE CODE");
   const cRet = soHdr.indexOf("RETAILER");
   const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
@@ -4627,7 +4710,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
     throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
   }
 
-  for (let r = 2; r < soVals.length; r++) {
+  for (let r = soHdrIdx + 1; r < soVals.length; r++) {
     const row = soVals[r];
     const code = String(row[cCode] || "").trim().toUpperCase();
     const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
@@ -4657,16 +4740,15 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   }
 
   // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
-  if (revSheet && revBlocks.length > 0) {
-    const revVals = revSheet.getDataRange().getValues();
-    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  if (revSheet && revVals && revSubIdx !== -1 && revBlocks.length > 0) {
+    const revSub = revVals[revSubIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const rCodeCol = revSub.indexOf("STORE CODE");
     const rRetCol = revSub.indexOf("RETAILER");
     const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
     const rRegCol = revSub.indexOf("REGION");
 
     if (rCodeCol !== -1) {
-      for (let r = 3; r < revVals.length; r++) {
+      for (let r = revSubIdx + 1; r < revVals.length; r++) {
         const row = revVals[r];
         const code = String(row[rCodeCol] || "").trim().toUpperCase();
         const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
@@ -4709,7 +4791,23 @@ function syncSalesFromGoogleSheet(req, session) {
       props.setProperty("SALES_SOURCE_SS_ID", providedId);
     }
 
-    const sourceSs = SpreadsheetApp.openById(ssId);
+    let sourceSs;
+    try {
+      sourceSs = SpreadsheetApp.openById(ssId);
+    } catch (openErr) {
+      if (typeof DriveApp !== "undefined") {
+        try {
+          const f = DriveApp.getFileById(ssId);
+          const mime = f.getMimeType();
+          if (mime && mime !== "application/vnd.google-apps.spreadsheet") {
+            throw new Error("El archivo en Drive es un Excel (.xlsx) sin convertir (" + mime + "). Ábrelo en Google Drive y pulsa 'Archivo → Guardar como Hoja de cálculo de Google'.");
+          }
+        } catch (drvErr) {
+          if (String(drvErr.message || "").indexOf("Guardar como Hoja de cálculo") !== -1) throw drvErr;
+        }
+      }
+      throw openErr;
+    }
     const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
     if (!extracted.rows || extracted.rows.length === 0) {
       throw new Error("No se extrajeron filas válidas del Google Sheet.");
@@ -4857,7 +4955,13 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
   try {
     const vals = dailySheet.getDataRange().getValues();
     if (!vals || vals.length < 3) return null;
-    const hdr = vals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    let hdrIdx = -1;
+    for (let i = 0; i < Math.min(vals.length, 8); i++) {
+      const rowUp = vals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("MONDAY") !== -1 && rowUp.indexOf("SUNDAY") !== -1) { hdrIdx = i; break; }
+    }
+    if (hdrIdx === -1) return null;
+    const hdr = vals[hdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const dayNames = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
     if (dayCols.some(function(c) { return c === -1; })) return null;
@@ -4866,7 +4970,7 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
     for (let d = 0; d < dayCols.length; d++) {
       const colIdx = dayCols[d];
       let hasSales = false;
-      for (let r = 2; r < Math.min(vals.length, 25); r++) {
+      for (let r = hdrIdx + 1; r < Math.min(vals.length, hdrIdx + 25); r++) {
         const val = Number(vals[r][colIdx]);
         if (!isNaN(val) && val > 0) { hasSales = true; break; }
       }
@@ -4884,6 +4988,14 @@ function _fetchCalendarioWeeklyContext(storeMap) {
   if (!baseUrl || typeof UrlFetchApp === "undefined") {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
+  const cache = CacheService.getScriptCache();
+  try {
+    const cachedRaw = cache.get("CAL_WEEKLY_CTX_V1");
+    if (cachedRaw) {
+      const cachedParsed = JSON.parse(cachedRaw);
+      if (cachedParsed && cachedParsed.agendaConnected) return cachedParsed;
+    }
+  } catch (cacheReadErr) {}
   try {
     const sep = baseUrl.indexOf("?") !== -1 ? "&" : "?";
     const resp = UrlFetchApp.fetch(baseUrl + sep + "action=weeklyContext", { muteHttpExceptions: true });
@@ -4937,7 +5049,9 @@ function _fetchCalendarioWeeklyContext(storeMap) {
       ? parsed.team.map(function(t) { return { id: String(t.id || ""), name: String(t.name || t.id || "") }; }).filter(function(t) { return Boolean(t.id); })
       : [];
 
-    return { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    const out = { agendaConnected: true, calendarEvents: events, blockedDays: parsed.blockedDays || {}, calendarTeam: calendarTeam };
+    try { cache.put("CAL_WEEKLY_CTX_V1", JSON.stringify(out), 300); } catch (cacheWriteErr) {}
+    return out;
   } catch (e) {
     return { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
   }
@@ -4957,10 +5071,16 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const hasTitleWeek = Boolean(weekMatch);
   let detectedWeek = hasTitleWeek ? Number(weekMatch[1]) : 0;
   const revBlocks = [];
+  let revVals = null;
+  let revSubIdx = -1;
   if (revSheet) {
-    const revVals = revSheet.getDataRange().getValues();
-    if (revVals.length >= 4) {
-      const wRow = revVals[1];
+    revVals = revSheet.getDataRange().getValues();
+    for (let i = 0; i < Math.min(revVals.length, 6); i++) {
+      const rowUp = revVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+      if (rowUp.indexOf("STORE CODE") !== -1 && rowUp.indexOf("REVENUE") !== -1) { revSubIdx = i; break; }
+    }
+    if (revSubIdx >= 1) {
+      const wRow = revVals[revSubIdx - 1];
       for (let c = 0; c < wRow.length; c++) {
         const lbl = String(wRow[c] || "").trim().toUpperCase();
         const wm = lbl.match(/^W(\d{1,2})$/);
@@ -4990,10 +5110,19 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   const rows = [];
   const storesMeta = {};
 
-  // 1. Parse current week from SO by header labels
+  // 1. Parse current week from SO by header labels (auto-detect header row)
   const soVals = soSheet.getDataRange().getValues();
   if (soVals.length < 3) throw new Error("La pestaña 'SO' no contiene filas suficientes.");
-  const soHdr = soVals[1].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  let soHdrIdx = -1;
+  for (let i = 0; i < Math.min(soVals.length, 8); i++) {
+    const rowUp = soVals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
+    if (rowUp.indexOf("STORE CODE") !== -1 && (rowUp.indexOf("RETAILER") !== -1 || rowUp.some(function(h) { return h.indexOf("TGT ALL MODELS") !== -1; }))) {
+      soHdrIdx = i;
+      break;
+    }
+  }
+  if (soHdrIdx === -1) throw new Error("No se encontró la fila de cabeceras en la pestaña 'SO'.");
+  const soHdr = soVals[soHdrIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
   const cCode = soHdr.indexOf("STORE CODE");
   const cRet = soHdr.indexOf("RETAILER");
   const cName = soHdr.findIndex(function(h) { return h === "STORE NAME"; });
@@ -5007,7 +5136,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
     throw new Error("Columnas obligatorias no encontradas en la pestaña 'SO'.");
   }
 
-  for (let r = 2; r < soVals.length; r++) {
+  for (let r = soHdrIdx + 1; r < soVals.length; r++) {
     const row = soVals[r];
     const code = String(row[cCode] || "").trim().toUpperCase();
     const sName = cName !== -1 ? String(row[cName] || "").trim() : "";
@@ -5037,16 +5166,15 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
   }
 
   // 2. Parse prior weeks from REVENUE strictly by week label (e.g. W49, W50)
-  if (revSheet && revBlocks.length > 0) {
-    const revVals = revSheet.getDataRange().getValues();
-    const revSub = revVals[2].map(function(h) { return String(h || "").trim().toUpperCase(); });
+  if (revSheet && revVals && revSubIdx !== -1 && revBlocks.length > 0) {
+    const revSub = revVals[revSubIdx].map(function(h) { return String(h || "").trim().toUpperCase(); });
     const rCodeCol = revSub.indexOf("STORE CODE");
     const rRetCol = revSub.indexOf("RETAILER");
     const rNameCol = revSub.findIndex(function(h) { return h === "STORE NAME"; });
     const rRegCol = revSub.indexOf("REGION");
 
     if (rCodeCol !== -1) {
-      for (let r = 3; r < revVals.length; r++) {
+      for (let r = revSubIdx + 1; r < revVals.length; r++) {
         const row = revVals[r];
         const code = String(row[rCodeCol] || "").trim().toUpperCase();
         const sName = rNameCol !== -1 ? String(row[rNameCol] || "").trim() : "";
@@ -5089,7 +5217,23 @@ function syncSalesFromGoogleSheet(req, session) {
       props.setProperty("SALES_SOURCE_SS_ID", providedId);
     }
 
-    const sourceSs = SpreadsheetApp.openById(ssId);
+    let sourceSs;
+    try {
+      sourceSs = SpreadsheetApp.openById(ssId);
+    } catch (openErr) {
+      if (typeof DriveApp !== "undefined") {
+        try {
+          const f = DriveApp.getFileById(ssId);
+          const mime = f.getMimeType();
+          if (mime && mime !== "application/vnd.google-apps.spreadsheet") {
+            throw new Error("El archivo en Drive es un Excel (.xlsx) sin convertir (" + mime + "). Ábrelo en Google Drive y pulsa 'Archivo → Guardar como Hoja de cálculo de Google'.");
+          }
+        } catch (drvErr) {
+          if (String(drvErr.message || "").indexOf("Guardar como Hoja de cálculo") !== -1) throw drvErr;
+        }
+      }
+      throw openErr;
+    }
     const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
     if (!extracted.rows || extracted.rows.length === 0) {
       throw new Error("No se extrajeron filas válidas del Google Sheet.");

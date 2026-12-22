@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbxnIPx-zYM8mZXUa-rhFX7ge9KKuYzf1WIKtOqr94Whv0QjfSlrsyhFTc0w5ajm2UQR5w/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbyeTTvpBoaDn87TzAdj8gNQxpTp02vi0od1_bKZbUM1iRSwPevmvYvGUbLW-hQ6H1RW7A/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -61,7 +61,7 @@ function sendGet(action, params = {}, useCache = false, _retried = false) {
     if (useCache && cachedEntry && Date.now() - cachedEntry.savedAt < CACHE_TTL) return Promise.resolve(cachedEntry.data);
     if (!_retried && !params.refresh && _inflight.has(cacheKey)) return _inflight.get(cacheKey);
 
-    const isSlowRead = action === 'getWeekly' || action === 'getDashboardStats';
+    const isSlowRead = action === 'getWeekly' || action === 'getDashboardStats' || action === 'getStoreInsightState';
     const timeoutMs = isSlowRead ? 90000 : 30000;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -126,7 +126,7 @@ async function sendPost(action, data = {}) {
     const session = getSessionData();
     const payload = JSON.stringify({ action, ...data, ...(session?.token && action !== "login" ? { token: session.token } : {}) });
     
-    const isPhotoOrReport = action === 'saveReport' || action === 'updateReport' || action === 'exportCustomPDF';
+    const isPhotoOrReport = action === 'saveReport' || action === 'updateReport' || action === 'exportCustomPDF' || action === 'syncSalesFromGoogleSheet';
     const timeoutMs = isPhotoOrReport ? 120000 : 35000;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -197,7 +197,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "55.5"
+    VERSION: "55.6"
 };
 
 const api = {
