@@ -1,6 +1,12 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.6
-Fecha: 21/12/2026
+Versión revisada: 55.7
+Fecha: 22/12/2026
+
+VERSIÓN 55.7
+- Diagnóstico rápido de permisos y resiliencia de carga (`backend/Code.gs`, `src/services/api.js`, `src/views/Dashboard.js`):
+  * Limpieza de bloques duplicados en `backend/Code.gs` y retorno inmediato de `getStoreInsightState` cuando hay 0 snapshots (sin bloquear 25-30 s esperando a `Calendario Xiaomi`).
+  * Mensaje accionable en español en `syncSalesFromGoogleSheet` cuando falta permiso de lectura en el Google Sheet semanal (indicando la cuenta propietaria del Apps Script).
+  * Caché de 15 min (con guard de tamaño <95 KB) en `_fetchCalendarioWeeklyContext`, caché en memoria de `getStoreInsightState` en `api.js`, recarga forzada (`{ refresh: true }`) en «Reintentar carga real» y actualización del banner de error al pulsar «Sincronizar ahora».
 
 VERSIÓN 55.6
 - Carga real prioritaria, filtro por Zona y detección inmediata de tiendas bajo objetivo (`api.js`, `Code.gs`, `storeInsightEngine.js`, `Dashboard.js`):

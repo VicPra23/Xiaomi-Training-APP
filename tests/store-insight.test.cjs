@@ -365,3 +365,23 @@ test('V55.6: single-cut severe deviation flags underperforming stores worst-firs
     assert.ok(dashCode.includes('siOnlyUnderperforming'), 'Must expose underperforming filter');
     assert.ok(dashCode.includes('siErrorBanner'), 'Must show explicit error banner instead of silent demo fallback');
 });
+
+test('V55.7: Code.gs deduplicated, fast permission guidance, and frontend cache/error resilience', () => {
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+    assert.doesNotThrow(() => new Function(codeGs), 'backend/Code.gs must parse cleanly');
+    const syncMatches = codeGs.match(/function syncSalesFromGoogleSheet\b/g) || [];
+    const calMatches = codeGs.match(/function _fetchCalendarioWeeklyContext\b/g) || [];
+    assert.equal(syncMatches.length, 1, 'syncSalesFromGoogleSheet must appear exactly once');
+    assert.equal(calMatches.length, 1, '_fetchCalendarioWeeklyContext must appear exactly once');
+    assert.ok(codeGs.includes('snapshots.length > 0'), 'getStoreInsightState must skip Calendario fetch when snapshots are empty');
+    assert.ok(codeGs.includes('Comparte el documento como Lector'), 'Must provide actionable permission guidance');
+
+    const apiCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'api.js'), 'utf8');
+    assert.ok(apiCode.includes("'getStoreInsightState'"), 'CACHEABLE_ACTIONS must include getStoreInsightState');
+    assert.ok(apiCode.includes('getStoreInsightState: (params = {}) => sendGet("getStoreInsightState", params, true)'), 'getStoreInsightState must forward params and allow caching');
+
+    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    assert.ok(dashCode.includes('loadPrivateState(true, true)'), 'Retry button must force refresh');
+    assert.ok(dashCode.includes('forceRefresh ? { refresh: true } : {}'), 'loadPrivateState must forward refresh flag');
+    assert.ok(dashCode.includes('siState.errorMessage = errMsg;'), 'Sync button must update siState.errorMessage on error');
+});

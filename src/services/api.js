@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbyeTTvpBoaDn87TzAdj8gNQxpTp02vi0od1_bKZbUM1iRSwPevmvYvGUbLW-hQ6H1RW7A/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbwdTj2gVtosqGf29aV9gTjIeGbksR4h5ObvfJNjJ23q7EYQz9JY2W4nUWe5c-dzYYXuFQ/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -6,7 +6,7 @@ const _metadataCache = new Map();
 const _inflight = new Map();
 let _cacheEpoch = 0;
 const CACHE_TTL = 5 * 60 * 1000;
-const CACHEABLE_ACTIONS = new Set(['getUsersList', 'getCitiesList', 'getFilterMetadata', 'getMaterials', 'getDashboardStats', 'getReportsHistory', 'getWeekly']);
+const CACHEABLE_ACTIONS = new Set(['getUsersList', 'getCitiesList', 'getFilterMetadata', 'getMaterials', 'getDashboardStats', 'getReportsHistory', 'getWeekly', 'getStoreInsightState']);
 function invalidateReadCache() {
     ++_cacheEpoch;
     _metadataCache.clear();
@@ -197,7 +197,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "55.6"
+    VERSION: "55.7"
 };
 
 const api = {
@@ -215,7 +215,7 @@ const api = {
     getMaterials: () => sendGet("getMaterials", {}, true),
     getMessages: (params) => sendGet("getMessages", params),
     getWeekly: (params) => sendGet("getWeekly", params),
-    getStoreInsightState: () => sendGet("getStoreInsightState"),
+    getStoreInsightState: (params = {}) => sendGet("getStoreInsightState", params, true),
     
     saveReport: (data, photos, requestId) => sendPost("saveReport", { data, photos, requestId }),
     updateReport: (req) => sendPost("updateReport", req),

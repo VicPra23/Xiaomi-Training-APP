@@ -2427,7 +2427,7 @@ function initStoreInsightPanel(ctx = {}) {
             if (siState.mode === 'error') {
                 errBanner.hidden = false;
                 errBanner.innerHTML = `<strong>No se pudieron cargar los datos reales del Google Sheet:</strong> ${esc(siState.errorMessage || 'Sin filas devueltas por el backend.')}<br><div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;"><button type="button" id="siRetryRealBtn" class="btn-primary" style="font-size:0.75rem; padding:4px 10px;">Reintentar carga real</button><button type="button" id="siFallbackDemoBtn" class="btn-secondary" style="font-size:0.75rem; padding:4px 10px;">Abrir demo sintética</button></div>`;
-                document.getElementById('siRetryRealBtn')?.addEventListener('click', () => loadPrivateState(true));
+                document.getElementById('siRetryRealBtn')?.addEventListener('click', () => loadPrivateState(true, true));
                 document.getElementById('siFallbackDemoBtn')?.addEventListener('click', () => loadSyntheticDemo());
             } else {
                 errBanner.hidden = true;
@@ -2773,7 +2773,7 @@ function initStoreInsightPanel(ctx = {}) {
         renderAll();
     };
 
-    const loadPrivateState = async (showErrors = true) => {
+    const loadPrivateState = async (showErrors = true, forceRefresh = false) => {
         siState.mode = 'loading';
         siState.errorMessage = '';
         renderAll();
@@ -2781,7 +2781,7 @@ function initStoreInsightPanel(ctx = {}) {
             if (!window.api?.getStoreInsightState) {
                 throw new Error('Cliente API no disponible.');
             }
-            const remote = await window.api.getStoreInsightState();
+            const remote = await window.api.getStoreInsightState(forceRefresh ? { refresh: true } : {});
             const metaEl = document.getElementById('siSyncMeta');
             if (metaEl && remote?.lastSyncMeta) {
                 metaEl.textContent = `Último corte: W${remote.lastSyncMeta.week} (${remote.lastSyncMeta.daysReported ?? 'sin confirmar'} días) · Auto viernes 08:30`;
@@ -2829,7 +2829,7 @@ function initStoreInsightPanel(ctx = {}) {
         try {
             const res = await window.api.syncSalesFromGoogleSheet({ sheetUrl, saveAsDefault: true });
             if (res && res.status === 'success') {
-                const remote = await window.api.getStoreInsightState();
+                const remote = await window.api.getStoreInsightState({ refresh: true });
                 if (remote && remote.status === 'success') {
                     applyPrivatePayload(remote, res.audit || null);
                 }
@@ -2840,10 +2840,22 @@ function initStoreInsightPanel(ctx = {}) {
                 renderAll();
                 if (window.showToast) window.showToast('Google Sheet sincronizado', `Corte W${res.meta?.week || ''} actualizado sin duplicados.`);
             } else {
-                if (window.showToast) window.showToast('Error al sincronizar', res?.message || 'Se mantiene el último corte válido.');
+                const errMsg = res?.message || 'Se mantiene el último corte válido.';
+                if (siState.snapshots.length === 0) {
+                    siState.mode = 'error';
+                    siState.errorMessage = errMsg;
+                    renderAll();
+                }
+                if (window.showToast) window.showToast('Error al sincronizar', errMsg);
             }
         } catch (err) {
-            if (window.showToast) window.showToast('Error de conexión', err.message || 'No se pudo sincronizar el Google Sheet.');
+            const errMsg = err?.message || 'No se pudo sincronizar el Google Sheet.';
+            if (siState.snapshots.length === 0) {
+                siState.mode = 'error';
+                siState.errorMessage = errMsg;
+                renderAll();
+            }
+            if (window.showToast) window.showToast('Error de conexión', errMsg);
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar ahora'; }
         }
