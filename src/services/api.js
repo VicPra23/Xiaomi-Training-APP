@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbwdTj2gVtosqGf29aV9gTjIeGbksR4h5ObvfJNjJ23q7EYQz9JY2W4nUWe5c-dzYYXuFQ/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbyWtXheuCN2ixJzMzrutrBWGAlLBhc3JdFRTmY2MHVbGCsAkU0NfvNvvC6Q8d3AdGUGPw/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -14,15 +14,19 @@ function invalidateReadCache() {
 }
 const OFFLINE_CACHE_KEY = "xiaomiOfflineReadCacheV1";
 
-function getOfflineCacheEntry(action, params) {
+function getOfflineCacheRecord(action, params) {
     try {
         const session = getSessionData();
         const all = JSON.parse(localStorage.getItem(OFFLINE_CACHE_KEY) || "{}");
         const key = `${session?.user || "anon"}:${action}:${JSON.stringify(params)}`;
-        return all[key]?.data || null;
+        return all[key] || null;
     } catch (error) {
         return null;
     }
+}
+
+function getOfflineCacheEntry(action, params) {
+    return getOfflineCacheRecord(action, params)?.data || null;
 }
 
 function setOfflineCacheEntry(action, params, data) {
@@ -101,9 +105,9 @@ function sendGet(action, params = {}, useCache = false, _retried = false) {
             return sendGet(action, params, false, true);
         }
         if (e.name === 'AbortError' || e instanceof TypeError) {
-            const cached = getOfflineCacheEntry(action, params);
-            if (cached && (action !== 'getWeekly' || (cached.schedule && Object.keys(cached.schedule).length > 0))) {
-                return { ...cached, offline: true };
+            const cachedRecord = getOfflineCacheRecord(action, params);
+            if (cachedRecord?.data && (action !== 'getWeekly' || (cachedRecord.data.schedule && Object.keys(cachedRecord.data.schedule).length > 0))) {
+                return { ...cachedRecord.data, offline: true, cachedAt: cachedRecord.savedAt || null };
             }
             if (e.name === 'AbortError') {
                 throw new Error("Timeout: El servidor de Google ha tardado en responder. Pulsa Reintentar.");
@@ -197,7 +201,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "55.7"
+    VERSION: "55.8"
 };
 
 const api = {

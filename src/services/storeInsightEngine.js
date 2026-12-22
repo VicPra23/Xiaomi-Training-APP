@@ -118,12 +118,14 @@
         const cSo = idx('sellOut');
         const cDays = idx('daysReported');
         const cOwner = idx('owner');
+        const cCutoff = idx('cutoffDate');
         if (cCode === -1 || cWeek === -1 || cTgt === -1 || cSo === -1) {
             throw new Error('INVALID_CSV_SCHEMA');
         }
         const rows = [];
         for (let i = 1; i < lines.length; i++) {
             const cols = splitCsvLine(lines[i]);
+            const rawDays = cDays >= 0 ? cols[cDays] : '';
             rows.push({
                 storeCode: cols[cCode],
                 chain: cChain >= 0 ? cols[cChain] : '',
@@ -135,8 +137,9 @@
                 gama: cGama >= 0 ? cols[cGama] : 'ALL_MODELS',
                 target: cols[cTgt],
                 sellOut: cols[cSo],
-                daysReported: cDays >= 0 ? Number(cols[cDays]) : 7,
-                owner: cOwner >= 0 ? cols[cOwner] : ''
+                daysReported: (rawDays !== '' && rawDays !== undefined && rawDays !== null) ? Number(rawDays) : null,
+                owner: cOwner >= 0 ? cols[cOwner] : '',
+                cutoffDate: cCutoff >= 0 ? cols[cCutoff] : ''
             });
         }
         return rows;
@@ -215,6 +218,8 @@
 
             const parsedDays = parseNullableNumber(raw.daysReported);
             const validDays = (parsedDays !== null && parsedDays >= 1 && parsedDays <= 7) ? Math.round(parsedDays) : null;
+            const rawCutoff = String(raw.cutoffDate || '').trim().slice(0, 10);
+            const validCutoff = /^\d{4}-\d{2}-\d{2}$/.test(rawCutoff) ? rawCutoff : '';
 
             const normalized = {
                 key,
@@ -229,7 +234,8 @@
                 target,
                 sellOut,
                 daysReported: validDays,
-                owner: String(raw.owner || '').trim()
+                owner: String(raw.owner || '').trim(),
+                cutoffDate: validCutoff
             };
 
             if (map.has(key)) {
@@ -316,6 +322,51 @@
         return date.toISOString().slice(0, 10);
     }
 
+    function detectReportedDaysFromDailyMatrix(matrix) {
+        if (!Array.isArray(matrix) || matrix.length < 2) return null;
+        let hdrIdx = -1;
+        for (let i = 0; i < Math.min(matrix.length, 8); i++) {
+            const rowUp = (matrix[i] || []).map(h => String(h || '').trim().toUpperCase());
+            if (rowUp.indexOf('MONDAY') !== -1 && rowUp.indexOf('SUNDAY') !== -1) {
+                hdrIdx = i;
+                break;
+            }
+        }
+        if (hdrIdx === -1) return null;
+        const hdr = (matrix[hdrIdx] || []).map(h => String(h || '').trim().toUpperCase());
+        const dayNames = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+        const dayCols = dayNames.map(dn => hdr.indexOf(dn));
+        if (dayCols.some(c => c === -1)) return null;
+
+        let activeDays = 0;
+        for (let d = 0; d < dayCols.length; d++) {
+            const colIdx = dayCols[d];
+            let hasReportedCell = false;
+            for (let r = hdrIdx + 1; r < matrix.length; r++) {
+                const row = matrix[r];
+                if (!row || isSubtotalRow({ storeCode: row[0], storeName: row[1] })) continue;
+                const val = parseNullableNumber(row[colIdx]);
+                if (val !== null) {
+                    hasReportedCell = true;
+                    break;
+                }
+            }
+            if (hasReportedCell) activeDays = d + 1;
+        }
+        return activeDays > 0 ? activeDays : null;
+    }
+
+    function computeCutDate(isoYear, isoWeek, daysReported, explicitCutoffDate) {
+        const exp = String(explicitCutoffDate || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(exp)) return exp;
+        const rawDays = (daysReported === null || daysReported === undefined || daysReported === '') ? NaN : Number(daysReported);
+        if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 7) return null;
+        if (!Number.isFinite(Number(isoYear)) || !Number.isFinite(Number(isoWeek))) return null;
+        const mon = isoWeekMondayUTC(isoYear, isoWeek);
+        const offset = Math.max(0, Math.min(6, Math.round(rawDays) - 1));
+        return toIsoDateUTC(new Date(mon.getTime() + (offset * 86400000)));
+    }
+
     function nextBusinessDate(baseDate, offsetDays, blockedDatesSet) {
         const d = new Date(baseDate.getTime() + (offsetDays * 86400000));
         for (let guard = 0; guard < 30; guard++) {
@@ -368,16 +419,28 @@
         }
 
         const idx = list.findIndex(c => normalizeStoreCode(c.storeCode) === code && String(c.gama || '').toUpperCase() === gama && c.status !== 'Cerrado');
+        const prev = idx >= 0 ? list[idx] : {};
+        const nextActionTaken = input.actionTaken !== undefined ? input.actionTaken : (prev.actionTaken || '');
+        const nextWorkedTopic = input.workedTopic !== undefined ? input.workedTopic : (prev.workedTopic || '');
+        const nextBehaviorImproved = input.behaviorImproved !== undefined ? input.behaviorImproved : (prev.behaviorImproved || 'pending');
+        const todayIso = toIsoDateUTC(new Date());
+        const nextActionDate = input.actionDate !== undefined
+            ? input.actionDate
+            : (prev.actionDate || ((nextActionTaken || nextWorkedTopic) ? todayIso : ''));
+
         const nextCase = {
-            caseId: (idx >= 0 ? list[idx].caseId : input.caseId) || `CASE-${code}-${gama}`,
+            caseId: (idx >= 0 ? prev.caseId : input.caseId) || `CASE-${code}-${gama}`,
             storeCode: code,
             gama,
             status,
-            detectedSignal: input.detectedSignal !== undefined ? input.detectedSignal : (idx >= 0 ? list[idx].detectedSignal : ''),
-            contextCheck: input.contextCheck !== undefined ? input.contextCheck : (idx >= 0 ? list[idx].contextCheck : 'pending'),
-            actionTaken: input.actionTaken !== undefined ? input.actionTaken : (idx >= 0 ? list[idx].actionTaken : ''),
-            observableBehavior: behavior || (idx >= 0 ? list[idx].observableBehavior : ''),
-            reviewDate: input.reviewDate !== undefined ? input.reviewDate : (idx >= 0 ? list[idx].reviewDate : ''),
+            detectedSignal: input.detectedSignal !== undefined ? input.detectedSignal : (prev.detectedSignal || ''),
+            contextCheck: input.contextCheck !== undefined ? input.contextCheck : (prev.contextCheck || 'pending'),
+            actionTaken: nextActionTaken,
+            workedTopic: nextWorkedTopic,
+            behaviorImproved: nextBehaviorImproved,
+            actionDate: nextActionDate,
+            observableBehavior: behavior || (prev.observableBehavior || ''),
+            reviewDate: input.reviewDate !== undefined ? input.reviewDate : (prev.reviewDate || ''),
             updatedAt: new Date().toISOString()
         };
 
@@ -387,6 +450,85 @@
             list.push(nextCase);
         }
         return list;
+    }
+
+    function computeCommercialPriority(opts) {
+        const isStockBlocked = Boolean(opts?.isStockBlocked);
+        const useFocus = opts?.expectedFocusTarget !== null && opts?.expectedFocusTarget !== undefined && (opts?.focusTarget ?? 0) > 0;
+        const exp = useFocus ? opts.expectedFocusTarget : opts?.expectedAllTarget;
+        const so = useFocus ? opts.focusSellOut : opts?.allSellOut;
+        const potential = Number(useFocus ? (opts?.focusTarget ?? opts?.allTarget ?? 0) : (opts?.allTarget ?? 0)) || 0;
+        const unitGap = (exp !== null && exp !== undefined && so !== null && so !== undefined)
+            ? Math.max(0, Math.round((Number(exp) - Number(so)) * 10) / 10)
+            : 0;
+        const launchWeight = (useFocus && unitGap > 0) ? 1.35 : 1.0;
+        const daysSince = opts?.daysSinceLastTraining;
+        const recencyBoost = (daysSince === null || daysSince === undefined || daysSince >= 45)
+            ? 1.25
+            : (daysSince >= 21 ? 1.1 : 1.0);
+        const score = isStockBlocked
+            ? 0
+            : Math.round(((unitGap * 3 * launchWeight) + (potential * 0.25)) * recencyBoost * 10) / 10;
+
+        const parts = [];
+        parts.push(unitGap > 0 ? `Brecha -${unitGap} uds` : 'Sin brecha de uds');
+        if (potential > 0) parts.push(`Potencial ${potential} uds/sem`);
+        if (launchWeight > 1) parts.push(`Prioridad ${opts?.focusGama || 'X18'}`);
+        if (daysSince === null || daysSince === undefined) parts.push('Sin formación previa');
+        else if (daysSince >= 45) parts.push(`Últ. form. hace ${daysSince}d`);
+
+        return {
+            score,
+            unitGap,
+            salesPotential: potential,
+            launchWeight,
+            recencyBoost,
+            explanation: parts.join(' · ')
+        };
+    }
+
+    function computeCaseImpactSummary(storeSnapshots, activeCase, lastTraining, focusGama, hasComparableHistory) {
+        const refRaw = String(activeCase?.actionDate || activeCase?.updatedAt || lastTraining?.fecha || '').trim().slice(0, 10);
+        const baseNote = 'Seguimiento de sell-out (no atribuible automáticamente solo a formación)';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(refRaw) || !Array.isArray(storeSnapshots) || storeSnapshots.length === 0) {
+            return { baselineDate: refRaw || null, before: null, day7: null, day14: null, attributionNote: baseNote };
+        }
+        const refDate = new Date(`${refRaw}T12:00:00Z`);
+        if (isNaN(refDate.getTime())) {
+            return { baselineDate: null, before: null, day7: null, day14: null, attributionNote: baseNote };
+        }
+        const d2 = new Date(Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth(), refDate.getUTCDate()));
+        d2.setUTCDate(d2.getUTCDate() + 4 - (d2.getUTCDay() || 7));
+        const refYear = d2.getUTCFullYear();
+        const refWeek = Math.ceil((((d2 - new Date(Date.UTC(refYear, 0, 1))) / 86400000) + 1) / 7);
+        const refSerial = isoWeekSerial(refYear, refWeek);
+
+        const preferred = storeSnapshots.filter(r => r.gama === focusGama);
+        const pool = preferred.length > 0 ? preferred : storeSnapshots.filter(r => r.gama === 'ALL_MODELS');
+        const bySerial = new Map();
+        pool.forEach(r => bySerial.set(isoWeekSerial(r.isoYear, r.isoWeek), r));
+
+        const summarizeCut = (row) => {
+            if (!row) return null;
+            const pace = computeExpectedTarget(row.target, row.chain, row.daysReported, hasComparableHistory !== false);
+            const pct = (pace.expectedTarget > 0 && row.sellOut !== null)
+                ? Math.round((row.sellOut / pace.expectedTarget) * 100)
+                : null;
+            return {
+                label: `W${row.isoWeek}`,
+                sellOut: row.sellOut,
+                expectedTarget: pace.expectedTarget,
+                pct
+            };
+        };
+
+        return {
+            baselineDate: refRaw,
+            before: summarizeCut(bySerial.get(refSerial) || bySerial.get(refSerial - 1) || null),
+            day7: summarizeCut(bySerial.get(refSerial + 1) || null),
+            day14: summarizeCut(bySerial.get(refSerial + 2) || null),
+            attributionNote: baseNote
+        };
     }
 
     function evaluateStoreInsights(opts) {
@@ -401,8 +543,14 @@
             focusGama: 'X18_SERIES',
             currentWeek: 51,
             daysReported: null,
-            hasComparableHistory: true
+            hasComparableHistory: true,
+            todayDate: null,
+            maxDataAgeDays: 14
         }, opts?.config || {});
+
+        const todayObj = cfg.todayDate ? new Date(cfg.todayDate) : new Date();
+        const todayNoon = new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth(), todayObj.getUTCDate(), 12, 0, 0));
+        const todayIso = toIsoDateUTC(todayNoon);
 
         // Index snapshots by storeCode -> gama -> week
         const byStore = new Map();
@@ -475,8 +623,25 @@
                 .filter(r => normalizeStoreCode(r.storeCode) === code)
                 .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))[0] || null;
             const nextPlanned = classified.planificada
-                .filter(ev => normalizeStoreCode(ev.storeCode) === code)
+                .filter(ev => normalizeStoreCode(ev.storeCode) === code && (!ev.date || ev.date >= todayIso))
                 .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))[0] || null;
+
+            const latestDaysReported = (cfg.daysReported !== null ? cfg.daysReported : meta.daysReported);
+            const cutoffDate = computeCutDate(meta.isoYear, meta.isoWeek, latestDaysReported, meta.cutoffDate);
+            let dataAgeDays = null;
+            let dataStale = false;
+            if (cutoffDate) {
+                const cutMs = new Date(`${cutoffDate}T12:00:00Z`).getTime();
+                dataAgeDays = Math.max(0, Math.round((todayNoon.getTime() - cutMs) / 86400000));
+                dataStale = dataAgeDays > cfg.maxDataAgeDays;
+            }
+            let daysSinceLastTraining = null;
+            if (lastTraining?.fecha && /^\d{4}-\d{2}-\d{2}/.test(String(lastTraining.fecha))) {
+                const trMs = new Date(`${String(lastTraining.fecha).slice(0, 10)}T12:00:00Z`).getTime();
+                if (Number.isFinite(trMs)) {
+                    daysSinceLastTraining = Math.max(0, Math.round((todayNoon.getTime() - trMs) / 86400000));
+                }
+            }
 
             rawEval.push({
                 storeCode: code,
@@ -496,7 +661,12 @@
                 allOnTrack,
                 latestIsoYear: meta.isoYear,
                 latestIsoWeek: meta.isoWeek,
-                latestDaysReported: (cfg.daysReported !== null ? cfg.daysReported : meta.daysReported),
+                latestDaysReported,
+                cutoffDate,
+                dataAgeDays,
+                dataStale,
+                daysSinceLastTraining,
+                storeSnapshots: rows,
                 activeCase,
                 lastTraining,
                 nextPlanned
@@ -639,6 +809,25 @@
                 priorityRank = 4;
             }
 
+            const commercialPriority = computeCommercialPriority({
+                focusTarget: focusTgt,
+                expectedFocusTarget: item.paceFocus.expectedTarget,
+                focusSellOut: focusSo,
+                allTarget: item.latestAll?.target,
+                expectedAllTarget: item.paceAll.expectedTarget,
+                allSellOut: item.latestAll?.sellOut,
+                daysSinceLastTraining: item.daysSinceLastTraining,
+                isStockBlocked: supportType === 'blocked',
+                focusGama: cfg.focusGama
+            });
+            const impactSummary = computeCaseImpactSummary(
+                item.storeSnapshots,
+                activeCase,
+                item.lastTraining,
+                cfg.focusGama,
+                cfg.hasComparableHistory
+            );
+
             return {
                 storeCode: item.storeCode,
                 chain: item.chain,
@@ -662,6 +851,11 @@
                 latestIsoYear: item.latestIsoYear,
                 latestIsoWeek: item.latestIsoWeek,
                 latestDaysReported: item.latestDaysReported,
+                cutoffDate: item.cutoffDate,
+                dataAgeDays: item.dataAgeDays,
+                dataStale: item.dataStale,
+                commercialPriority,
+                impactSummary,
                 peerGroup: peerGroupLabel,
                 lastTraining: item.lastTraining ? `${item.lastTraining.fecha} (${item.lastTraining.contenidos || 'Sesión'})` : 'Sin registros',
                 nextPlanned: item.nextPlanned ? `${item.nextPlanned.date} (${item.nextPlanned.title || 'Agendada'})` : 'Sin evento',
@@ -670,9 +864,17 @@
                 supportType,
                 priorityRank,
                 caseId: activeCase?.caseId || `CASE-${item.storeCode}-${cfg.focusGama}`,
+                workedTopic: activeCase?.workedTopic || '',
+                behaviorImproved: activeCase?.behaviorImproved || 'pending',
+                actionDate: activeCase?.actionDate || '',
                 observableBehavior: activeCase?.observableBehavior || ''
             };
-        }).sort((a, b) => a.priorityRank - b.priorityRank || ((a.focusPct ?? a.allPct ?? 999) - (b.focusPct ?? b.allPct ?? 999)) || a.storeName.localeCompare(b.storeName));
+        }).sort((a, b) =>
+            a.priorityRank - b.priorityRank
+            || ((b.commercialPriority?.score || 0) - (a.commercialPriority?.score || 0))
+            || ((a.focusPct ?? a.allPct ?? 999) - (b.focusPct ?? b.allPct ?? 999))
+            || a.storeName.localeCompare(b.storeName)
+        );
 
         return { rows, channelReviews };
     }
@@ -685,20 +887,27 @@
         const trainerFilter = (opts?.trainerId && opts.trainerId !== 'ALL') ? normalizeCalendarMemberId(opts.trainerId) : '';
         const defaultTrainerId = trainerFilter || 'TM1';
         const agendaConnected = opts?.agendaConnected !== undefined ? Boolean(opts.agendaConnected) : true;
+        const isOfflineCache = Boolean(opts?.isOfflineCache);
+        const maxVisitsPerDay = Math.max(1, Number(opts?.maxVisitsPerDay) || 2);
+        const maxDailyMinutes = Math.max(60, Number(opts?.maxDailyMinutes) || 240);
+        const maxDataAgeDays = Math.max(1, Number(opts?.maxDataAgeDays) || 14);
 
-        // Determine cut anchor date dynamically from latest cut (never hardcoded)
-        let anchorDate = opts?.referenceDate ? new Date(opts.referenceDate) : null;
-        if (!anchorDate || isNaN(anchorDate.getTime())) {
-            const latestRow = inboxRows.find(r => r.latestIsoYear && r.latestIsoWeek);
-            if (latestRow) {
-                const mon = isoWeekMondayUTC(latestRow.latestIsoYear, latestRow.latestIsoWeek);
-                const dayOffset = Math.max(0, Math.min(6, (Number(latestRow.latestDaysReported) || 5) - 1));
-                anchorDate = new Date(mon.getTime() + (dayOffset * 86400000));
-            } else {
-                anchorDate = new Date();
+        const todayRaw = opts?.todayDate ? new Date(opts.todayDate) : new Date();
+        const todayNoon = new Date(Date.UTC(todayRaw.getUTCFullYear(), todayRaw.getUTCMonth(), todayRaw.getUTCDate(), 12, 0, 0));
+        const todayIso = toIsoDateUTC(todayNoon);
+
+        let cutAnchorDate = opts?.referenceDate ? new Date(opts.referenceDate) : null;
+        if (!cutAnchorDate || isNaN(cutAnchorDate.getTime())) {
+            const freshRow = inboxRows.find(r => !r.dataStale && r.cutConfirmed !== false && (r.cutoffDate || (r.latestIsoYear && r.latestIsoWeek)));
+            const candidateRow = freshRow || inboxRows.find(r => r.cutoffDate || (r.latestIsoYear && r.latestIsoWeek));
+            if (candidateRow) {
+                const cutIso = computeCutDate(candidateRow.latestIsoYear, candidateRow.latestIsoWeek, candidateRow.latestDaysReported, candidateRow.cutoffDate);
+                if (cutIso) cutAnchorDate = new Date(`${cutIso}T12:00:00Z`);
             }
         }
-        const anchorIso = toIsoDateUTC(anchorDate);
+        const scheduleFloorDate = (cutAnchorDate && !isNaN(cutAnchorDate.getTime()) && cutAnchorDate.getTime() > todayNoon.getTime())
+            ? cutAnchorDate
+            : todayNoon;
 
         const blockedForMember = (memberId) => {
             const set = new Set();
@@ -715,15 +924,53 @@
             return set;
         };
 
-        const upcomingAgenda = existingAgenda.filter(ev => {
-            if (String(ev.status || '').toLowerCase() === 'cancelled') return false;
-            if (ev.date && ev.date < anchorIso) return false;
+        const parseEventDurationMin = (ev) => {
+            const s = String(ev.startTime || '').match(/^(\d{1,2}):(\d{2})$/);
+            const e = String(ev.endTime || '').match(/^(\d{1,2}):(\d{2})$/);
+            if (s && e) {
+                const diff = ((Number(e[1]) * 60) + Number(e[2])) - ((Number(s[1]) * 60) + Number(s[2]));
+                if (diff > 0 && diff <= 480) return diff;
+            }
+            return 60;
+        };
+
+        const activeFutureEvents = existingAgenda.filter(ev => {
+            const st = String(ev.status || '').trim().toLowerCase();
+            if (st === 'cancelled' || st === 'cancelada') return false;
+            if (!ev.date || ev.date < todayIso) return false;
             if (trainerFilter && normalizeCalendarMemberId(ev.memberId) !== trainerFilter) return false;
             return true;
-        }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        });
+
+        const confirmedAgenda = activeFutureEvents
+            .filter(ev => ev.tentative !== true)
+            .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        const tentativeAgenda = activeFutureEvents.filter(ev => ev.tentative === true);
+
+        const assignedCountByMemberDay = {};
+        const assignedMinutesByMemberDay = {};
+        const assignedClustersByMemberDay = {};
+        const seedDayState = (memberId, dateStr, minutes, clusterText) => {
+            if (!dateStr) return;
+            const k = `${memberId}|${dateStr}`;
+            assignedCountByMemberDay[k] = (assignedCountByMemberDay[k] || 0) + 1;
+            assignedMinutesByMemberDay[k] = (assignedMinutesByMemberDay[k] || 0) + minutes;
+            if (clusterText) {
+                if (!assignedClustersByMemberDay[k]) assignedClustersByMemberDay[k] = [];
+                assignedClustersByMemberDay[k].push(clusterText.toLowerCase());
+            }
+        };
+
+        confirmedAgenda.forEach(ev => {
+            const mId = normalizeCalendarMemberId(ev.memberId || defaultTrainerId) || defaultTrainerId;
+            seedDayState(mId, ev.date, parseEventDurationMin(ev), `${ev.title || ''} ${ev.location || ''}`);
+        });
 
         const forcedSet = new Set((opts?.forcedStoreCodes || []).map(c => normalizeStoreCode(c)).filter(Boolean));
         const drafts = [];
+        const blockedByStock = [];
+        const skippedByDataQuality = [];
+        let hasInvalidData = false;
         let remoteCount = 0;
         let leveragedCount = 0;
         let addedStopsCount = 0;
@@ -731,83 +978,124 @@
         inboxRows.forEach(row => {
             const memberId = normalizeCalendarMemberId(row.owner || defaultTrainerId) || defaultTrainerId;
             if (trainerFilter && memberId !== trainerFilter) return;
+
+            // Never allow manual forcing to bypass a confirmed stock/exposure block
+            if (row.supportType === 'blocked' || row.status === 'Escalado stock') {
+                blockedByStock.push({
+                    storeCode: row.storeCode,
+                    storeName: row.storeName,
+                    reason: 'Bloqueada por rotura de stock/exposición: no se puede proponer visita física.'
+                });
+                return;
+            }
+
             const isForced = forcedSet.has(row.storeCode);
-            if (!isForced && (row.supportType === 'none' || row.supportType === 'blocked')) return;
+            if (!isForced && row.supportType === 'none') return;
+
+            // Block stale or unconfirmed data from generating route proposals
+            let rowStale = Boolean(row.dataStale);
+            if (!rowStale && (row.cutoffDate || (row.latestIsoYear && row.latestIsoWeek))) {
+                const cutIso = computeCutDate(row.latestIsoYear, row.latestIsoWeek, row.latestDaysReported ?? 7, row.cutoffDate);
+                if (cutIso) {
+                    const age = Math.round((todayNoon.getTime() - new Date(`${cutIso}T12:00:00Z`).getTime()) / 86400000);
+                    if (age > maxDataAgeDays) rowStale = true;
+                }
+            }
+            if (rowStale || row.cutConfirmed === false) {
+                hasInvalidData = true;
+                skippedByDataQuality.push({
+                    storeCode: row.storeCode,
+                    storeName: row.storeName,
+                    reason: rowStale ? 'Datos antiguos (>14 días): actualiza el corte antes de proponer ruta.' : 'Corte sin confirmar: faltan días reportados válidos.'
+                });
+                return;
+            }
 
             const memberBlocked = blockedForMember(memberId);
-            const memberAgenda = upcomingAgenda.filter(ev => normalizeCalendarMemberId(ev.memberId) === memberId);
+            const memberAgenda = confirmedAgenda.filter(ev => normalizeCalendarMemberId(ev.memberId) === memberId);
 
-            const existingForStore = memberAgenda.find(ev => {
-                const text = `${ev.title || ''} ${ev.notes || ''} ${ev.location || ''}`.toLowerCase();
-                return (ev.storeCode && normalizeStoreCode(ev.storeCode) === row.storeCode)
-                    || (row.storeName && text.includes(row.storeName.toLowerCase()));
-            });
+            // Strict join by Store Code only
+            const existingForStore = memberAgenda.find(ev =>
+                ev.storeCode && normalizeStoreCode(ev.storeCode) === row.storeCode
+            );
 
-            // Group new physical visits onto an existing non-blocked cluster day or least-loaded day (<2 visits)
-            const pickBestVisitDate = () => {
+            const canFitDay = (dateStr, durMin) => {
+                if (!dateStr || dateStr < todayIso || memberBlocked.has(dateStr)) return false;
+                const k = `${memberId}|${dateStr}`;
+                const cnt = assignedCountByMemberDay[k] || 0;
+                const mins = assignedMinutesByMemberDay[k] || 0;
+                return cnt < maxVisitsPerDay && (mins + durMin) <= maxDailyMinutes;
+            };
+
+            const pickBestVisitDate = (durMin) => {
                 const clusterToken = String(row.cluster || row.region || '').trim().toLowerCase();
                 if (clusterToken) {
-                    const clusterMatch = memberAgenda.find(ev =>
-                        !memberBlocked.has(ev.date)
-                        && (`${ev.title || ''} ${ev.location || ''}`.toLowerCase().includes(clusterToken))
-                    );
-                    if (clusterMatch && clusterMatch.date) return clusterMatch.date;
+                    const candidateDays = Array.from(new Set(
+                        Object.keys(assignedClustersByMemberDay)
+                            .filter(k => k.startsWith(`${memberId}|`))
+                            .filter(k => assignedClustersByMemberDay[k].some(txt => txt.includes(clusterToken)))
+                            .map(k => k.split('|')[1])
+                    )).sort();
+                    const matchDay = candidateDays.find(d => canFitDay(d, durMin));
+                    if (matchDay) return matchDay;
                 }
-                const countsByDay = {};
-                memberAgenda.forEach(ev => {
-                    if (ev.date) countsByDay[ev.date] = (countsByDay[ev.date] || 0) + 1;
-                });
-                for (let offset = 1; offset <= 10; offset++) {
-                    const candidate = nextBusinessDate(anchorDate, offset, memberBlocked);
-                    if ((countsByDay[candidate] || 0) < 2) return candidate;
+                for (let offset = 1; offset <= 30; offset++) {
+                    const candidate = nextBusinessDate(scheduleFloorDate, offset, memberBlocked);
+                    if (canFitDay(candidate, durMin)) return candidate;
                 }
-                return nextBusinessDate(anchorDate, 1, memberBlocked);
+                return nextBusinessDate(scheduleFloorDate, 1, memberBlocked);
             };
 
             let modality = 'Llamada / Remoto';
             let durationMin = 15;
-            let suggestedDate = nextBusinessDate(anchorDate, 1, memberBlocked);
+            let suggestedDate = nextBusinessDate(scheduleFloorDate, 1, memberBlocked);
 
-            if (row.supportType === 'remote') {
+            if (row.supportType === 'remote' && !isForced) {
                 remoteCount++;
                 modality = 'Llamada / Remoto (primera opción)';
                 durationMin = 15;
-            } else if (existingForStore || row.supportType === 'leverage') {
+                seedDayState(memberId, suggestedDate, durationMin, '');
+            } else if (existingForStore) {
                 leveragedCount++;
-                modality = `Aprovechar visita ya agendada (${existingForStore?.date || row.nextPlanned})`;
+                modality = `Aprovechar visita confirmada (${existingForStore.date})`;
                 durationMin = 20;
-                suggestedDate = existingForStore?.date || suggestedDate;
+                suggestedDate = existingForStore.date;
+                seedDayState(memberId, suggestedDate, durationMin, row.cluster || row.region);
             } else {
                 addedStopsCount++;
-                suggestedDate = pickBestVisitDate();
-                modality = `Nueva parada agrupada (${row.cluster || row.region})`;
                 durationMin = 45;
+                suggestedDate = pickBestVisitDate(durationMin);
+                modality = `Nueva parada agrupada (${row.cluster || row.region})`;
+                seedDayState(memberId, suggestedDate, durationMin, row.cluster || row.region);
             }
 
-            const objective = row.supportType === 'remote'
+            const objective = row.supportType === 'remote' && !isForced
                 ? 'Validar stock, promo/exposición y resolver objeción puntual en remoto'
                 : 'Demo práctica 3 pasos en tienda y manejo de objeciones con el equipo';
-            const material = row.supportType === 'remote'
+            const material = row.supportType === 'remote' && !isForced
                 ? 'Checklist stock/exposición + ficha comparativa'
                 : 'Unidad demo X18 Pro + guía de objeciones';
             const reviewDate = nextBusinessDate(new Date(`${suggestedDate}T12:00:00Z`), 7, memberBlocked);
             const channelId = row.chain === 'MM' ? 'media_markt' : (row.chain === 'ECI' ? 'eci' : 'otros');
 
+            // Privacy-safe Calendar URL: only scheduling metadata, never storeCode/caseId/reason/internal briefs
             const params = new URLSearchParams({
                 action: 'draft',
                 member: memberId,
                 channel: channelId,
                 date: suggestedDate,
-                title: `${row.cluster || row.region} / ${row.storeName} / Apoyo X18`,
-                storeCode: row.storeCode,
-                caseId: row.caseId,
-                reason: row.reason,
-                objective,
                 duration: String(durationMin),
-                material,
-                reviewDate,
-                cluster: row.cluster || row.region
+                title: `Apoyo en ruta · ${row.cluster || row.region || 'Zona'}`
             });
+
+            const privateBrief = [
+                `[STORE_CODE:${row.storeCode}]`,
+                `Tienda: ${row.storeName} (${row.chain} · ${row.cluster || row.region})`,
+                `Motivo: ${row.reason}`,
+                `Objetivo: ${objective}`,
+                `Material: ${material}`,
+                `Revisita: ${reviewDate}`
+            ].join(' | ');
 
             drafts.push({
                 storeCode: row.storeCode,
@@ -823,6 +1111,9 @@
                 objective,
                 material,
                 reviewDate,
+                commercialScore: row.commercialPriority?.score ?? 0,
+                commercialExplanation: row.commercialPriority?.explanation || '',
+                privateBrief,
                 tentative: true,
                 approved: false,
                 calendarDeepLink: `${calendarBaseUrl}?${params.toString()}`
@@ -831,18 +1122,24 @@
 
         return {
             agendaConnected,
-            canApproveRoutes: agendaConnected,
+            isOfflineCache,
+            hasInvalidData,
+            canApproveRoutes: Boolean(agendaConnected && !isOfflineCache && !hasInvalidData && drafts.length > 0),
             calendarBaseUrl,
+            blockedByStock,
+            skippedByDataQuality,
+            dataFreshnessNote: hasInvalidData ? 'Existen cortes antiguos o sin confirmar: aprobación bloqueada.' : 'Corte vigente verificado.',
             beforeSummary: {
-                scheduledVisits: upcomingAgenda.length,
+                scheduledVisits: confirmedAgenda.length,
+                tentativeVisits: tentativeAgenda.length,
                 priorityCoveredBefore: leveragedCount,
-                trainerEvents: upcomingAgenda.slice(0, 12).map(ev => ({
+                trainerEvents: confirmedAgenda.slice(0, 12).map(ev => ({
                     date: ev.date || '',
                     startTime: ev.startTime || '',
                     endTime: ev.endTime || '',
                     title: ev.title || '',
                     memberId: normalizeCalendarMemberId(ev.memberId),
-                    tentative: Boolean(ev.tentative)
+                    tentative: false
                 }))
             },
             afterSummary: {
@@ -851,7 +1148,7 @@
                 leveragedCount,
                 addedStopsCount,
                 extraMinutesKnown: false,
-                travelNote: 'Agrupación por clúster de zona sin inventar minutos de desplazamiento'
+                travelNote: 'Agrupación por clúster de zona respetando tope diario sin inventar minutos'
             },
             drafts
         };
@@ -868,6 +1165,10 @@
         isoWeekSerial,
         compareIsoCut,
         nextBusinessDate,
+        detectReportedDaysFromDailyMatrix,
+        computeCutDate,
+        computeCommercialPriority,
+        computeCaseImpactSummary,
         isSubtotalRow,
         hasFormulaError,
         parseRevenueHeaderBlocks,

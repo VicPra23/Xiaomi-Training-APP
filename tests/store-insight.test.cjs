@@ -236,19 +236,27 @@ test('V55.3 audit: dynamic route dates respect blockedDays, agendaConnected gate
     assert.equal(routeBlocked.drafts[0].suggestedDate, '2027-01-19', 'Must skip weekend and TM1 blocked day 2027-01-18');
     assert.notEqual(routeBlocked.drafts[0].suggestedDate, '2026-12-29');
 
-    // Verify exact deep-link parses in Calendario Xiaomi/app.js
-    const calAppCode = fs.readFileSync(path.join('C:', 'Users', 'victo', 'Documents', 'Calendario Xiaomi', 'app.js'), 'utf8');
-    const match = calAppCode.match(/function buildDraftEventFromParams[\s\S]*?function parseDraftDeepLink[\s\S]*?\n\}/);
-    assert.ok(match);
-    const sandbox = { toIsoDate: () => '2027-01-15', URLSearchParams };
-    vm.createContext(sandbox);
-    vm.runInContext(match[0], sandbox);
-    const urlObj = new URL(routeBlocked.drafts[0].calendarDeepLink);
-    const parsedDraft = sandbox.parseDraftDeepLink(urlObj.search, [{ id: 'TM1', name: 'TM1' }]);
-    assert.equal(parsedDraft.tentative, true);
-    assert.equal(parsedDraft.syncGoogle, false);
-    assert.equal(parsedDraft.date, '2027-01-19');
-    assert.match(parsedDraft.notes, /\[STORE_CODE:DEMO-ECI-01\]/);
+    // Verify exact deep-link parses in Calendario Xiaomi/app.js (portable across OSes)
+    const calAppPath = path.resolve(__dirname, '..', '..', 'Calendario Xiaomi', 'app.js');
+    if (fs.existsSync(calAppPath)) {
+        const calAppCode = fs.readFileSync(calAppPath, 'utf8');
+        const match = calAppCode.match(/function buildDraftEventFromParams[\s\S]*?function parseDraftDeepLink[\s\S]*?\n\}/);
+        assert.ok(match);
+        const sandbox = { toIsoDate: () => '2027-01-15', URLSearchParams };
+        vm.createContext(sandbox);
+        vm.runInContext(match[0], sandbox);
+        const urlObj = new URL(routeBlocked.drafts[0].calendarDeepLink);
+        const parsedDraft = sandbox.parseDraftDeepLink(urlObj.search, [{ id: 'TM1', name: 'TM1' }]);
+        assert.equal(parsedDraft.tentative, true);
+        assert.equal(parsedDraft.syncGoogle, false);
+        assert.equal(parsedDraft.date, '2027-01-19');
+    }
+    const deepParams = new URL(routeBlocked.drafts[0].calendarDeepLink).searchParams;
+    assert.equal(deepParams.get('action'), 'draft');
+    assert.equal(deepParams.get('date'), '2027-01-19');
+    assert.equal(deepParams.get('storeCode'), null, 'Privacy: storeCode must NOT travel in calendar URL');
+    assert.equal(deepParams.get('reason'), null, 'Privacy: internal reason must NOT travel in calendar URL');
+    assert.match(routeBlocked.drafts[0].privateBrief, /\[STORE_CODE:DEMO-ECI-01\]/);
 });
 
 test('V55.4: normalizeCalendarMemberId maps trainer aliases and isolates each trainer agenda', () => {
@@ -384,4 +392,129 @@ test('V55.7: Code.gs deduplicated, fast permission guidance, and frontend cache/
     assert.ok(dashCode.includes('loadPrivateState(true, true)'), 'Retry button must force refresh');
     assert.ok(dashCode.includes('forceRefresh ? { refresh: true } : {}'), 'loadPrivateState must forward refresh flag');
     assert.ok(dashCode.includes('siState.errorMessage = errMsg;'), 'Sync button must update siState.errorMessage on error');
+});
+
+test('V55.8: fixes all 5 audited bugs and implements reliability, capacity, commercial priority, impact & privacy', () => {
+    const today = '2026-12-22T12:00:00Z';
+
+    // Bug 1: forcing a stock-blocked store NEVER creates a physical visit draft
+    const stockRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [{
+            storeCode: 'DEMO-STK-01', chain: 'MM', storeName: 'MM Sin Stock', region: 'Center', cluster: 'Madrid',
+            owner: 'TM1', reason: 'Rotura de stock', status: 'Escalado stock', supportType: 'blocked',
+            latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 5, cutConfirmed: true
+        }],
+        forcedStoreCodes: ['DEMO-STK-01'],
+        todayDate: today,
+        agendaConnected: true
+    });
+    assert.equal(stockRoute.drafts.length, 0, 'Must never propose a visit for a stock-blocked store even when forced');
+    assert.equal(stockRoute.blockedByStock.length, 1);
+
+    // Bug 2: tentative events do NOT count as scheduled; match strictly by storeCode (not fuzzy storeName)
+    const agendaRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [{
+            storeCode: 'DEMO-STR-01', chain: 'ECI', storeName: 'ECI Centro', region: 'Center', cluster: 'Madrid',
+            owner: 'TM1', reason: 'Formación', status: 'Acción formativa', supportType: 'visit',
+            latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 5, cutConfirmed: true
+        }],
+        existingAgenda: [
+            { id: 't1', memberId: 'TM1', date: '2026-12-23', title: 'ECI Centro', storeCode: 'DEMO-STR-01', tentative: true },
+            { id: 'f1', memberId: 'TM1', date: '2026-12-24', title: 'ECI Centro otra', storeCode: 'OTHER-99', tentative: false }
+        ],
+        todayDate: today,
+        agendaConnected: true
+    });
+    assert.equal(agendaRoute.beforeSummary.scheduledVisits, 1, 'Tentative event must not count as confirmed scheduled visit');
+    assert.equal(agendaRoute.beforeSummary.tentativeVisits, 1);
+    assert.equal(agendaRoute.afterSummary.leveragedCount, 0, 'Must match strictly by storeCode, not fuzzy title');
+
+    // Bug 3: Friday with 0 sales counts as 5 reported days; Code.gs does not default to W51; CSV missing daysReported -> null
+    const daysZeroFri = engine.detectReportedDaysFromDailyMatrix([
+        ['STORE CODE', 'STORE NAME', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
+        ['DEMO-01', 'Tienda 1', 2, 1, 3, 1, 0, '', '']
+    ]);
+    assert.equal(daysZeroFri, 5, 'Numeric 0 on Friday must count as day 5 reported');
+    const parsedNoDays = engine.parseSalesCsv('storeCode,isoWeek,target,sellOut\nDEMO-01,51,10,5');
+    assert.equal(parsedNoDays[0].daysReported, null, 'Missing daysReported must stay null, never default to 7');
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+    assert.equal(codeGs.includes('detectedWeek = 51'), false, 'Code.gs must never invent week 51');
+
+    // Bug 4: 5 stores with empty agenda must spread across days respecting max 2 visits/day
+    const fiveStores = [1, 2, 3, 4, 5].map(i => ({
+        storeCode: `DEMO-CAP-${i}`, chain: 'MM', storeName: `MM Cap ${i}`, region: 'Center', cluster: 'Madrid',
+        owner: 'TM1', reason: 'Demo X18', status: 'Acción formativa', supportType: 'visit',
+        latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 5, cutConfirmed: true
+    }));
+    const capRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: fiveStores,
+        existingAgenda: [],
+        todayDate: today,
+        maxVisitsPerDay: 2,
+        agendaConnected: true
+    });
+    const countsByDate = capRoute.drafts.reduce((acc, d) => { acc[d.suggestedDate] = (acc[d.suggestedDate] || 0) + 1; return acc; }, {});
+    assert.ok(Object.values(countsByDate).every(c => c <= 2), 'No day may exceed 2 visits');
+    assert.ok(Object.keys(countsByDate).length >= 3, '5 visits must spread across at least 3 days');
+
+    // Bug 5: stale store from October (W40) NEVER proposes a past date and blocks route approval
+    const staleEval = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-OLD', chain: 'MM', storeName: 'MM Antigua', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 40, gama: 'X18_SERIES', target: 20, sellOut: 2, daysReported: 7, owner: 'TM1' }
+        ],
+        config: { todayDate: today, maxDataAgeDays: 14 }
+    });
+    assert.equal(staleEval.rows[0].dataStale, true);
+    assert.ok(staleEval.rows[0].dataAgeDays > 14);
+    const staleRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: staleEval.rows,
+        todayDate: today,
+        agendaConnected: true
+    });
+    assert.equal(staleRoute.drafts.length, 0, 'Stale data must not generate past or active route drafts');
+    assert.equal(staleRoute.canApproveRoutes, false);
+
+    // Proposal 3: Commercial priority ranks losing 35 units above tiny store losing 3 units
+    const prioEval = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-TINY', chain: 'MM', storeName: 'MM Pequeña', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 6, sellOut: 3, daysReported: 7, owner: 'TM1' },
+            { storeCode: 'DEMO-BIG', chain: 'MM', storeName: 'MM Grande', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 100, sellOut: 65, daysReported: 7, owner: 'TM1' }
+        ],
+        config: { todayDate: today }
+    });
+    assert.equal(prioEval.rows[0].storeCode, 'DEMO-BIG', 'Store losing 35 units must rank above tiny store losing 3 units');
+    assert.match(prioEval.rows[0].commercialPriority.explanation, /Brecha -35 uds/);
+
+    // Proposal 4: Measurable impact (Before / +7d / +14d) + workedTopic & behaviorImproved persistence
+    let cases = engine.upsertInsightCase([], {
+        storeCode: 'DEMO-IMP', gama: 'X18_SERIES', status: 'En seguimiento',
+        actionTaken: 'Microformación', workedTopic: 'Objeción precio', behaviorImproved: 'yes', actionDate: '2026-12-08'
+    });
+    assert.equal(cases[0].workedTopic, 'Objeción precio');
+    assert.equal(cases[0].behaviorImproved, 'yes');
+    const impact = engine.computeCaseImpactSummary([
+        { storeCode: 'DEMO-IMP', chain: 'MM', isoYear: 2026, isoWeek: 50, gama: 'X18_SERIES', target: 20, sellOut: 10, daysReported: 7 },
+        { storeCode: 'DEMO-IMP', chain: 'MM', isoYear: 2026, isoWeek: 51, gama: 'X18_SERIES', target: 20, sellOut: 16, daysReported: 7 }
+    ], cases[0], null, 'X18_SERIES', true);
+    assert.equal(impact.before.pct, 50);
+    assert.equal(impact.day7.pct, 80);
+    assert.match(impact.attributionNote, /no atribuible automáticamente/i);
+
+    // Proposal 5: Offline cache disables route approval & calendar URL hides private IDs/reasons
+    const offlineRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [{
+            storeCode: 'DEMO-PRIV', chain: 'ECI', storeName: 'ECI Privada', region: 'Center', cluster: 'Madrid',
+            owner: 'TM1', reason: 'Dato confidencial interno', status: 'Acción formativa', supportType: 'visit',
+            latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 5, cutConfirmed: true
+        }],
+        todayDate: today,
+        agendaConnected: true,
+        isOfflineCache: true
+    });
+    assert.equal(offlineRoute.canApproveRoutes, false, 'Offline cache must block route approval');
+    const privUrl = new URL(offlineRoute.drafts[0].calendarDeepLink);
+    assert.equal(privUrl.searchParams.get('storeCode'), null);
+    assert.equal(privUrl.searchParams.get('caseId'), null);
+    assert.equal(privUrl.searchParams.get('reason'), null);
+    assert.equal(privUrl.searchParams.get('objective'), null);
 });

@@ -1,6 +1,13 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.7
+Versión revisada: 55.8
 Fecha: 22/12/2026
+
+VERSIÓN 55.8
+- Corrección de los 5 fallos auditados y mejoras de fiabilidad, planificación, prioridad comercial, impacto medible y privacidad (`storeInsightEngine.js`, `backend/Code.gs`, `api.js`, `Dashboard.js`):
+  * Fiabilidad de datos: `0` ventas en viernes cuenta como día reportado (`5` días, no `4`), fecha de corte explícita con antigüedad (`dataAgeDays`), bloqueo de propuestas si los datos son antiguos (`>14d`) o el corte no está confirmado, y sin semana `51` ni `7` días inventados por defecto.
+  * Planificación real: las visitas tentativas no cuentan como agendadas ni consumen cupo; cruce estricto por `Store Code` solo con visitas futuras confirmadas; tope diario acumulado por formador (`2` visitas / `240` min) repartiendo 5 tiendas en varios días; bloqueo estricto de visitas por rotura de stock incluso al forzar manualmente; sin fechas pasadas.
+  * Prioridad comercial e impacto medible: ordenación por potencial, brecha en unidades, peso de lanzamiento X18 y tiempo sin formación; seguimiento Antes / +7d / +14d, objeción/demo trabajada y mejora de conducta comercial sin atribución automática.
+  * Privacidad y caché offline: URL de Calendario limpia sin `storeCode`, `caseId` ni motivos internos (ficha privada copiable en local); diferenciación visual de caché sin conexión (`offline: true`) con bloqueo de aprobación de rutas.
 
 VERSIÓN 55.7
 - Diagnóstico rápido de permisos y resiliencia de carga (`backend/Code.gs`, `src/services/api.js`, `src/views/Dashboard.js`):

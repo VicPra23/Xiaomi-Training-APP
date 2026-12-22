@@ -21,7 +21,7 @@ const CONFIG = {
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
   CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
   CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
-  VERSION: "V55.7",
+  VERSION: "V55.8",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -3896,8 +3896,8 @@ function getStoreInsightState(p, session) {
   try {
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
     const mapSheet = _getOrCreateInsightSheet(ss, CONFIG.STORE_MAP_SHEET_NAME, ["storeCode", "chain", "excelName", "appAlias", "region", "cluster", "owner", "status", "updatedBy", "updatedAt"]);
-    const snapSheet = _getOrCreateInsightSheet(ss, CONFIG.SALES_SNAPSHOTS_SHEET_NAME, ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt"]);
-    const caseSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_CASES_SHEET_NAME, ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt"]);
+    const snapSheet = _getOrCreateInsightSheet(ss, CONFIG.SALES_SNAPSHOTS_SHEET_NAME, ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt", "cutoffDate"]);
+    const caseSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_CASES_SHEET_NAME, ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt", "workedTopic", "behaviorImproved", "actionDate"]);
     const logSheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_AUDIT_SHEET_NAME, ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"]);
 
     const toObjects = function(sheet) {
@@ -4007,7 +4007,7 @@ function importSalesSnapshot(req, session) {
     const sourceSheet = String(req.sourceSheet || "").trim().toUpperCase();
     const rows = req.rows;
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
-    const snapHeaders = ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt"];
+    const snapHeaders = ["key", "storeCode", "chain", "storeName", "region", "cluster", "isoYear", "isoWeek", "gama", "target", "sellOut", "daysReported", "owner", "updatedAt", "cutoffDate"];
     const logHeaders = ["at", "status", "sourceSheet", "inserted", "updated", "skippedSubtotals", "formulaErrors", "reason", "user"];
 
     lock.waitLock(10000);
@@ -4054,12 +4054,14 @@ function importSalesSnapshot(req, session) {
       if (!code || isNaN(isoYear) || isNaN(isoWeek)) return;
       const gama = String(r.gama || "ALL_MODELS").trim().toUpperCase();
       const key = code + "|" + isoYear + "|" + isoWeek + "|" + gama;
+      const rawCut = String(r.cutoffDate || "").trim().slice(0, 10);
+      const validCut = /^\d{4}-\d{2}-\d{2}$/.test(rawCut) ? rawCut : "";
       const rowArr = [
         key, code, String(r.chain || "").trim().toUpperCase(), sName,
         String(r.region || "").trim(), String(r.cluster || "").trim(),
         isoYear, isoWeek, gama, toNumOrEmpty(r.target), toNumOrEmpty(r.sellOut),
         (r.daysReported === null || r.daysReported === undefined || r.daysReported === "") ? "" : Number(r.daysReported),
-        String(r.owner || "").trim(), nowIso
+        String(r.owner || "").trim(), nowIso, validCut
       ];
       if (Object.prototype.hasOwnProperty.call(keyToIdx, key)) {
         existing[keyToIdx[key]] = rowArr;
@@ -4071,6 +4073,13 @@ function importSalesSnapshot(req, session) {
       }
     });
 
+    if (existing.length > 0) {
+      existing[0] = snapHeaders;
+      for (let r = 1; r < existing.length; r++) {
+        while (existing[r].length < snapHeaders.length) existing[r].push("");
+        if (existing[r].length > snapHeaders.length) existing[r] = existing[r].slice(0, snapHeaders.length);
+      }
+    }
     if (existing.length > 1) {
       snapSheet.getRange(1, 1, existing.length, snapHeaders.length).setValues(existing);
     }
@@ -4137,26 +4146,36 @@ function upsertInsightCase(req, session) {
       return { status: "error", message: "Para cerrar el caso registra una conducta observable en revisita." };
     }
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
-    const headers = ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt"];
+    const headers = ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt", "workedTopic", "behaviorImproved", "actionDate"];
     lock.waitLock(10000);
     locked = true;
     const sheet = _getOrCreateInsightSheet(ss, CONFIG.INSIGHT_CASES_SHEET_NAME, headers);
     const vals = sheet.getDataRange().getValues();
+    if (vals.length > 0 && vals[0].length < headers.length) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    }
     const nowIso = new Date().toISOString();
     let foundIdx = -1;
     let existingId = "";
+    let existingActionDate = "";
     for (let i = 1; i < vals.length; i++) {
       if (String(vals[i][1] || "").trim().toUpperCase() === code && String(vals[i][2] || "").trim().toUpperCase() === gama && String(vals[i][3] || "") !== "Cerrado") {
         foundIdx = i + 1;
         existingId = String(vals[i][0] || "");
+        existingActionDate = String(vals[i][13] || "").trim();
         break;
       }
     }
     const caseId = existingId || String(req.caseId || ("CASE-" + code + "-" + gama));
+    const workedTopic = String(req.workedTopic || "").trim();
+    const behaviorImproved = String(req.behaviorImproved || "pending").trim();
+    const actionTaken = String(req.actionTaken || "").trim();
+    const actionDate = String(req.actionDate || "").trim() || existingActionDate || ((actionTaken || workedTopic) ? nowIso.slice(0, 10) : "");
     const rowArr = [
       caseId, code, gama, status, String(req.detectedSignal || "").trim(),
-      String(req.contextCheck || "pending").trim(), String(req.actionTaken || "").trim(),
-      behavior, String(req.reviewDate || "").trim(), session.user, nowIso
+      String(req.contextCheck || "pending").trim(), actionTaken,
+      behavior, String(req.reviewDate || "").trim(), session.user, nowIso,
+      workedTopic, behaviorImproved, actionDate
     ];
     if (foundIdx >= 2) {
       sheet.getRange(foundIdx, 1, 1, headers.length).setValues([rowArr]);
@@ -4204,7 +4223,7 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
   if (!dailySheet) return null;
   try {
     const vals = dailySheet.getDataRange().getValues();
-    if (!vals || vals.length < 3) return null;
+    if (!vals || vals.length < 2) return null;
     let hdrIdx = -1;
     for (let i = 0; i < Math.min(vals.length, 8); i++) {
       const rowUp = vals[i].map(function(h) { return String(h || "").trim().toUpperCase(); });
@@ -4216,20 +4235,65 @@ function _detectReportedDaysFromDailySheet(dailySheet) {
     const dayCols = dayNames.map(function(dn) { return hdr.indexOf(dn); });
     if (dayCols.some(function(c) { return c === -1; })) return null;
 
+    const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
     let activeDays = 0;
     for (let d = 0; d < dayCols.length; d++) {
       const colIdx = dayCols[d];
-      let hasSales = false;
-      for (let r = hdrIdx + 1; r < Math.min(vals.length, hdrIdx + 25); r++) {
-        const val = Number(vals[r][colIdx]);
-        if (!isNaN(val) && val > 0) { hasSales = true; break; }
+      let hasReportedCell = false;
+      for (let r = hdrIdx + 1; r < vals.length; r++) {
+        const row = vals[r];
+        const c0 = String((row && row[0]) || "").trim().toUpperCase();
+        const c1 = String((row && row[1]) || "").trim().toUpperCase();
+        if (c0 === "TOTAL" || c1 === "TOTAL" || c1.indexOf("TOTAL ") === 0 || c0 === "SUBTOTAL") continue;
+        const raw = row ? row[colIdx] : "";
+        if (raw === null || raw === undefined || raw === "") continue;
+        if (typeof raw === "number" && isFinite(raw)) { hasReportedCell = true; break; }
+        const s = String(raw).trim().toUpperCase();
+        if (!s || errTokens.indexOf(s) !== -1) continue;
+        const val = Number(s.replace(",", "."));
+        if (!isNaN(val) && isFinite(val)) { hasReportedCell = true; break; }
       }
-      if (hasSales) activeDays = d + 1;
+      if (hasReportedCell) activeDays = d + 1;
     }
     return activeDays > 0 ? activeDays : null;
   } catch (e) {
     return null;
   }
+}
+
+function _extractExplicitCutoffDate(soSheet, dailySheet, explicitInput) {
+  const tryIso = function(val) {
+    if (!val) return "";
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return val.getFullYear() + "-" + ("0" + (val.getMonth() + 1)).slice(-2) + "-" + ("0" + val.getDate()).slice(-2);
+    }
+    const s = String(val).trim();
+    const isoM = s.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+    if (isoM) return isoM[1] + "-" + isoM[2] + "-" + isoM[3];
+    const esM = s.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\b/);
+    if (esM) return esM[3] + "-" + ("0" + esM[2]).slice(-2) + "-" + ("0" + esM[1]).slice(-2);
+    return "";
+  };
+  const fromReq = tryIso(explicitInput);
+  if (fromReq) return fromReq;
+  const sheets = [dailySheet, soSheet].filter(Boolean);
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    try {
+      const vals = sheets[sIdx].getRange(1, 1, Math.min(6, sheets[sIdx].getLastRow() || 1), Math.min(14, sheets[sIdx].getLastColumn() || 1)).getValues();
+      for (let r = 0; r < vals.length; r++) {
+        for (let c = 0; c < vals[r].length; c++) {
+          const cellStr = String(vals[r][c] || "").trim().toUpperCase();
+          if (/FECHA\s*(DE)?\s*CORTE|CUTOFF|AS\s*OF|ACTUALIZADO/.test(cellStr)) {
+            const inline = tryIso(vals[r][c]);
+            if (inline) return inline;
+            const next = tryIso(vals[r][c + 1]);
+            if (next) return next;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  return "";
 }
 
 function _fetchCalendarioWeeklyContext(storeMap) {
@@ -4310,7 +4374,7 @@ function _fetchCalendarioWeeklyContext(storeMap) {
   }
 }
 
-function _extractRowsFromSalesSpreadsheet(sourceSs) {
+function _extractRowsFromSalesSpreadsheet(sourceSs, explicitCutoffInput) {
   const title = String(sourceSs.getName() || "");
   const yearMatch = title.match(/\b(20\d{2})\b/);
   const weekMatch = title.match(/\bW(\d{1,2})\b/i);
@@ -4345,8 +4409,22 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
       }
     }
   }
-  if (!detectedWeek) detectedWeek = 51;
-  const daysReported = _detectReportedDaysFromDailySheet(dailySheet);
+  if (!detectedWeek || detectedWeek < 1 || detectedWeek > 53) {
+    throw new Error("No se pudo detectar la semana ISO (Wxx) en el título del documento ni en la pestaña 'REVENUE'.");
+  }
+  const explicitCutoffDate = _extractExplicitCutoffDate(soSheet, dailySheet, explicitCutoffInput);
+  let daysReported = _detectReportedDaysFromDailySheet(dailySheet);
+  if (explicitCutoffDate && daysReported === null) {
+    const cutD = new Date(explicitCutoffDate + "T12:00:00Z");
+    if (!isNaN(cutD.getTime())) {
+      const jan4 = new Date(Date.UTC(detectedYear, 0, 4, 12, 0, 0));
+      const jan4Dow = jan4.getUTCDay() || 7;
+      const week1Mon = new Date(jan4.getTime() - ((jan4Dow - 1) * 86400000));
+      const weekMon = new Date(week1Mon.getTime() + ((detectedWeek - 1) * 7 * 86400000));
+      const diffDays = Math.floor((cutD.getTime() - weekMon.getTime()) / 86400000) + 1;
+      if (diffDays >= 1 && diffDays <= 7) daysReported = diffDays;
+    }
+  }
 
   const errTokens = ["#REF!", "#DIV/0!", "#N/A", "#VALUE!", "#NAME?", "#NUM!"];
   const cleanCell = function(v) {
@@ -4405,7 +4483,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
       storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
       isoYear: detectedYear, isoWeek: detectedWeek, gama: "ALL_MODELS",
       target: cleanCell(row[cTgtAll]), sellOut: cleanCell(row[cSoAll]),
-      daysReported: daysReported, owner: owner
+      daysReported: daysReported, owner: owner, cutoffDate: explicitCutoffDate
     });
 
     if (cTgtX18 !== -1 && cSoX18 !== -1) {
@@ -4413,7 +4491,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
         storeCode: code, chain: chain, storeName: sName, region: region, cluster: region,
         isoYear: detectedYear, isoWeek: detectedWeek, gama: "X18_SERIES",
         target: cleanCell(row[cTgtX18]), sellOut: cleanCell(row[cSoX18]),
-        daysReported: daysReported, owner: owner
+        daysReported: daysReported, owner: owner, cutoffDate: explicitCutoffDate
       });
     }
   }
@@ -4453,7 +4531,7 @@ function _extractRowsFromSalesSpreadsheet(sourceSs) {
     }
   }
 
-  return { rows: rows, detectedYear: detectedYear, detectedWeek: detectedWeek, daysReported: daysReported, storesMeta: storesMeta };
+  return { rows: rows, detectedYear: detectedYear, detectedWeek: detectedWeek, daysReported: daysReported, cutoffDate: explicitCutoffDate, storesMeta: storesMeta };
 }
 
 function syncSalesFromGoogleSheet(req, session) {
@@ -4492,7 +4570,7 @@ function syncSalesFromGoogleSheet(req, session) {
       }
       throw openErr;
     }
-    const extracted = _extractRowsFromSalesSpreadsheet(sourceSs);
+    const extracted = _extractRowsFromSalesSpreadsheet(sourceSs, req && req.cutoffDate);
     if (!extracted.rows || extracted.rows.length === 0) {
       throw new Error("No se extrajeron filas válidas del Google Sheet.");
     }
@@ -4532,6 +4610,7 @@ function syncSalesFromGoogleSheet(req, session) {
       year: extracted.detectedYear,
       week: extracted.detectedWeek,
       daysReported: extracted.daysReported,
+      cutoffDate: extracted.cutoffDate || "",
       rowsImported: extracted.rows.length,
       newPendingStores: newMapRows.length
     };

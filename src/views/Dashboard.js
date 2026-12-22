@@ -449,8 +449,17 @@ function renderDashboard(container) {
                         </select>
                         <label class="form-label" for="siCaseAction">Acción realizada / planificada</label>
                         <input id="siCaseAction" type="text" class="form-control" placeholder="Ej: Microformación 25m objeción precio X18">
+                        <label class="form-label" for="siCaseWorkedTopic">Objeción / demo trabajada</label>
+                        <input id="siCaseWorkedTopic" type="text" class="form-control" placeholder="Ej: Objeción precio vs competencia y demo cámara">
                         <label class="form-label" for="siCaseBehavior">Conducta observable en revisita (obligatoria para cerrar)</label>
                         <input id="siCaseBehavior" type="text" class="form-control" placeholder="Ej: El equipo hace la demo sin ayuda">
+                        <label class="form-label" for="siCaseBehaviorImproved">¿Mejoró la conducta comercial en revisita?</label>
+                        <select id="siCaseBehaviorImproved" class="form-control">
+                            <option value="pending">Pendiente de evaluar en revisita</option>
+                            <option value="yes">Sí, conducta comercial mejorada</option>
+                            <option value="partial">Mejora parcial (requiere seguimiento)</option>
+                            <option value="no">Sin mejora observable</option>
+                        </select>
                         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
                             <button type="button" id="siCaseSaveFollowBtn" class="btn-secondary">Guardar «En seguimiento»</button>
                             <button type="button" id="siCaseCloseCaseBtn" class="btn-primary">Cerrar caso</button>
@@ -2343,6 +2352,8 @@ function initStoreInsightPanel(ctx = {}) {
     let privateSnapshotCache = null;
     let siState = {
         mode: 'loading',
+        isOfflineCache: false,
+        cachedAt: null,
         errorMessage: '',
         agendaConnected: false,
         calendarWebUrl: 'https://vicpra23.github.io/Calendario-Xiaomi/',
@@ -2381,6 +2392,8 @@ function initStoreInsightPanel(ctx = {}) {
     const applyPrivatePayload = (remote, auditOverride) => {
         privateSnapshotCache = remote;
         siState.mode = 'private';
+        siState.isOfflineCache = Boolean(remote.offline);
+        siState.cachedAt = remote.cachedAt || null;
         siState.errorMessage = '';
         siState.snapshots = Array.isArray(remote.snapshots) ? remote.snapshots : [];
         populateRegionOptions(siState.snapshots);
@@ -2411,9 +2424,14 @@ function initStoreInsightPanel(ctx = {}) {
     const renderAll = () => {
         const modeBadge = document.getElementById('siModeBadge');
         if (modeBadge) {
-            modeBadge.textContent = siState.mode === 'private'
-                ? 'Datos reales (Google Sheet)'
-                : (siState.mode === 'loading' ? 'Cargando datos reales…' : (siState.mode === 'error' ? 'Sin datos reales' : 'Demo sintética · CSV'));
+            if (siState.mode === 'private') {
+                const cacheTime = siState.cachedAt ? ` · ${new Date(siState.cachedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+                modeBadge.textContent = siState.isOfflineCache
+                    ? `Caché sin conexión (solo lectura${cacheTime})`
+                    : 'Datos reales (Google Sheet)';
+            } else {
+                modeBadge.textContent = siState.mode === 'loading' ? 'Cargando datos reales…' : (siState.mode === 'error' ? 'Sin datos reales' : 'Demo sintética · CSV');
+            }
         }
         const toggleDemoBtn = document.getElementById('siToggleDemoBtn');
         if (toggleDemoBtn) {
@@ -2454,6 +2472,7 @@ function initStoreInsightPanel(ctx = {}) {
             calendarEvents: siState.calendarEvents,
             config: evalCfg
         });
+        siState.lastEvaluatedRows = result.rows;
 
         window._approvedStoreEquivalences = siState.storeMap.filter(m => m.status === 'approved');
 
@@ -2490,7 +2509,9 @@ function initStoreInsightPanel(ctx = {}) {
                         </td>
                         <td style="padding:10px; vertical-align:top; max-width:220px;">
                             <div>${esc(r.reason)}</div>
-                            <div style="font-size:0.7rem; color:var(--text-muted);">${esc(r.paceLabel)}</div>
+                            <div style="font-size:0.7rem; color:var(--text-muted);">${esc(r.paceLabel)}${r.cutoffDate ? ` · Corte ${esc(r.cutoffDate)} (${r.dataAgeDays ?? 0}d)` : ''}</div>
+                            ${r.dataStale ? `<div style="font-size:0.7rem; color:#b45309; font-weight:700;">Datos antiguos (&gt;14 días)</div>` : ''}
+                            ${r.commercialPriority?.explanation ? `<div style="font-size:0.68rem; color:var(--text-muted); margin-top:2px;">${esc(r.commercialPriority.explanation)}</div>` : ''}
                         </td>
                         <td style="padding:10px; vertical-align:top; white-space:nowrap;">${esc(r.trend)}</td>
                         <td style="padding:10px; vertical-align:top; white-space:nowrap;">
@@ -2508,7 +2529,9 @@ function initStoreInsightPanel(ctx = {}) {
                         </td>
                         <td style="padding:10px; vertical-align:top; text-align:right; white-space:nowrap;">
                             <button type="button" class="btn-secondary si-manage-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:4px 8px; margin-bottom:4px;">Gestionar caso</button><br>
-                            <button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:4px 8px;">Proponer apoyo en ruta</button>
+                            ${r.supportType === 'blocked'
+                                ? `<button type="button" disabled class="btn-secondary" style="font-size:0.75rem; padding:4px 8px; opacity:0.55; cursor:not-allowed;" title="Bloqueada por rotura de stock/exposición">Bloqueada por stock</button>`
+                                : `<button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:4px 8px;">Proponer apoyo en ruta</button>`}
                         </td>
                     </tr>
                 `).join('');
@@ -2545,7 +2568,9 @@ function initStoreInsightPanel(ctx = {}) {
                         </details>
                         <div style="display:flex; gap:8px; flex-wrap:wrap;">
                             <button type="button" class="btn-secondary si-manage-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Gestionar caso</button>
-                            <button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Proponer apoyo en ruta</button>
+                            ${r.supportType === 'blocked'
+                                ? `<button type="button" disabled class="btn-secondary" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto; opacity:0.55; cursor:not-allowed;" title="Bloqueada por rotura de stock/exposición">Bloqueada por stock</button>`
+                                : `<button type="button" class="btn-primary si-route-btn" data-code="${esc(r.storeCode)}" style="font-size:0.75rem; padding:6px 10px; flex:1 1 auto;">Proponer apoyo en ruta</button>`}
                         </div>
                     </article>
                 `).join(''));
@@ -2558,13 +2583,24 @@ function initStoreInsightPanel(ctx = {}) {
             trainerId: trainerFilter,
             forcedStoreCodes: siState.forcedStoreCodes,
             calendarBaseUrl: siState.calendarWebUrl,
-            agendaConnected: siState.agendaConnected
+            agendaConnected: siState.agendaConnected,
+            isOfflineCache: siState.isOfflineCache
         });
         const agendaWarn = document.getElementById('siAgendaWarning');
         if (agendaWarn) {
+            const warnMsgs = [];
+            if (siState.isOfflineCache) {
+                warnMsgs.push('<strong>Mostrando caché sin conexión:</strong> la aprobación de rutas queda bloqueada hasta recuperar datos reales.');
+            }
+            if (routePlan.skippedByDataQuality?.length > 0) {
+                warnMsgs.push(`<strong>Datos antiguos o corte sin confirmar (${routePlan.skippedByDataQuality.length} tienda/s):</strong> se bloquea la propuesta de ruta hasta actualizar el Google Sheet.`);
+            }
             if (siState.mode === 'private' && !routePlan.agendaConnected) {
+                warnMsgs.push('<strong>Agenda real de Calendario Xiaomi no conectada todavía:</strong> despliega <code>Calendario Xiaomi/apps-script/Code.gs</code> (v74) para cruzar la agenda real de cada formador antes de aprobar rutas.');
+            }
+            if (warnMsgs.length > 0) {
                 agendaWarn.hidden = false;
-                agendaWarn.innerHTML = '<strong>Agenda real de Calendario Xiaomi no conectada todavía:</strong> despliega <code>backend/Code.gs</code> (V55.4) y <code>Calendario Xiaomi/apps-script/Code.gs</code> (v74) para cruzar la agenda real de cada formador antes de aprobar rutas.';
+                agendaWarn.innerHTML = warnMsgs.join('<br>');
             } else {
                 agendaWarn.hidden = true;
             }
@@ -2580,7 +2616,7 @@ function initStoreInsightPanel(ctx = {}) {
                         <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Antes (Agenda en Calendario Xiaomi${routePlan.agendaConnected ? '' : ' · sin conexión'})</div>
                         <a href="${esc(siState.calendarWebUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="font-size:0.7rem; padding:3px 8px; text-decoration:none;">Abrir Calendario Xiaomi</a>
                     </div>
-                    <div style="margin-top:6px; font-size:0.85rem;">Visitas agendadas: <strong>${routePlan.beforeSummary.scheduledVisits}</strong> · Prioritarias cubiertas: <strong>${routePlan.beforeSummary.priorityCoveredBefore}</strong></div>
+                    <div style="margin-top:6px; font-size:0.85rem;">Visitas confirmadas: <strong>${routePlan.beforeSummary.scheduledVisits}</strong> · Tentativas: <strong>${routePlan.beforeSummary.tentativeVisits || 0}</strong> · Prioritarias cubiertas: <strong>${routePlan.beforeSummary.priorityCoveredBefore}</strong></div>
                     ${agendaListHtml}
                 </div>
                 <div style="padding:12px; border-radius:12px; border:1px solid var(--xiaomi-orange); background:var(--bg-main);">
@@ -2593,7 +2629,10 @@ function initStoreInsightPanel(ctx = {}) {
         const draftsEl = document.getElementById('siDraftRoutes');
         if (draftsEl) {
             const canApprove = siState.mode === 'synthetic' || routePlan.canApproveRoutes;
-            draftsEl.innerHTML = routePlan.drafts.length === 0
+            const stockNoteHtml = (routePlan.blockedByStock?.length > 0)
+                ? `<div style="padding:10px 12px; border-radius:10px; border:1px solid #d97706; background:rgba(245,158,11,0.1); font-size:0.78rem; margin-bottom:8px;"><strong>Bloqueadas por stock (${routePlan.blockedByStock.length}):</strong> ${routePlan.blockedByStock.map(b => esc(b.storeName)).join(', ')}. No se permite forzar visita física.</div>`
+                : '';
+            const draftsHtml = routePlan.drafts.length === 0
                 ? '<div style="padding:12px; color:var(--text-muted);">No hay borradores propuestos para este corte.</div>'
                 : routePlan.drafts.map(d => `
                     <div style="padding:12px; border-radius:12px; border:1px solid var(--border-main); display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center;">
@@ -2601,12 +2640,17 @@ function initStoreInsightPanel(ctx = {}) {
                             <div><span style="font-weight:700; color:var(--xiaomi-orange);">[TENTATIVA · BORRADOR]</span> <strong>${esc(d.storeName)}</strong> (${esc(d.cluster)})</div>
                             <div style="margin-top:4px;"><strong>Fecha propuesta:</strong> ${esc(d.suggestedDate)} · <strong>Modalidad:</strong> ${esc(d.modality)} · <strong>Duración:</strong> ${esc(d.durationMin)} min · <strong>Revisita:</strong> ${esc(d.reviewDate)}</div>
                             <div style="color:var(--text-muted); margin-top:2px;"><strong>Motivo:</strong> ${esc(d.reason)} · <strong>Material:</strong> ${esc(d.material)}</div>
+                            ${d.commercialExplanation ? `<div style="color:var(--text-muted); margin-top:2px; font-size:0.74rem;"><strong>Prioridad comercial:</strong> ${esc(d.commercialExplanation)}</div>` : ''}
                         </div>
-                        ${canApprove
-                            ? `<a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.75rem; padding:6px 12px; text-decoration:none;">Confirmar borrador en Calendario</a>`
-                            : `<button type="button" disabled class="btn-secondary" style="font-size:0.75rem; padding:6px 12px; opacity:0.6; cursor:not-allowed;" title="Conecta Calendario Xiaomi v74 para aprobar rutas">Pendiente de agenda real</button>`}
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button type="button" class="btn-secondary si-copy-brief-btn" data-brief="${esc(d.privateBrief || '')}" style="font-size:0.75rem; padding:6px 10px;">Copiar ficha privada</button>
+                            ${canApprove
+                                ? `<a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.75rem; padding:6px 12px; text-decoration:none;">Confirmar borrador en Calendario</a>`
+                                : `<button type="button" disabled class="btn-secondary" style="font-size:0.75rem; padding:6px 12px; opacity:0.6; cursor:not-allowed;" title="Requiere agenda conectada, conexión activa y datos vigentes">Pendiente de validación</button>`}
+                        </div>
                     </div>
                 `).join('');
+            draftsEl.innerHTML = stockNoteHtml + draftsHtml;
         }
 
         const qEl = document.getElementById('siQualitySummary');
@@ -2654,22 +2698,44 @@ function initStoreInsightPanel(ctx = {}) {
             siState.selectedStoreCode = code;
             const modal = document.getElementById('siCaseModal');
             const existing = siState.cases.find(c => c.storeCode === code && c.gama === 'X18_SERIES') || {};
+            const rowMatch = (siState.lastEvaluatedRows || []).find(r => r.storeCode === code) || {};
+            const imp = rowMatch.impactSummary;
+            const fmtCut = (c, lbl) => c ? `${lbl} (${c.label}): ${c.sellOut ?? 'N/D'}/${c.expectedTarget ?? 'N/D'} (${c.pct ?? 'N/D'}%)` : `${lbl}: N/D`;
+            const impLine = imp && imp.baselineDate
+                ? `\nImpacto desde ${imp.baselineDate} → ${fmtCut(imp.before, 'Antes')} · ${fmtCut(imp.day7, '+7d')} · ${fmtCut(imp.day14, '+14d')}. ${imp.attributionNote}`
+                : '';
             document.getElementById('siCaseModalTitle').textContent = `Caso único: ${code} (X18_SERIES)`;
-            document.getElementById('siCaseSignalInfo').textContent = `Estado actual: ${existing.status || 'Validar con tienda'}`;
+            document.getElementById('siCaseSignalInfo').textContent = `Estado actual: ${existing.status || 'Validar con tienda'}${impLine}`;
             document.getElementById('siCaseCheck').value = existing.contextCheck || 'pending';
             document.getElementById('siCaseAction').value = existing.actionTaken || '';
+            const topicEl = document.getElementById('siCaseWorkedTopic');
+            if (topicEl) topicEl.value = existing.workedTopic || '';
             document.getElementById('siCaseBehavior').value = existing.observableBehavior || '';
+            const impEl = document.getElementById('siCaseBehaviorImproved');
+            if (impEl) impEl.value = existing.behaviorImproved || 'pending';
             if (modal) { modal.hidden = false; modal.style.display = 'flex'; }
             return;
         }
         const routeBtn = e.target.closest('.si-route-btn');
         if (routeBtn) {
             const code = routeBtn.dataset.code;
+            const rowMatch = (siState.lastEvaluatedRows || []).find(r => r.storeCode === code);
+            if (rowMatch && (rowMatch.supportType === 'blocked' || rowMatch.status === 'Escalado stock')) {
+                if (window.showToast) window.showToast('Bloqueada por stock', 'No se puede forzar visita física en una tienda con rotura de stock/exposición.');
+                return;
+            }
             if (code && !siState.forcedStoreCodes.includes(code)) {
                 siState.forcedStoreCodes.push(code);
                 renderAll();
             }
             section.querySelector('.si-tab-btn[data-si-tab="route"]')?.click();
+            return;
+        }
+        const copyBtn = e.target.closest('.si-copy-brief-btn');
+        if (copyBtn) {
+            const brief = copyBtn.dataset.brief || '';
+            try { await navigator.clipboard?.writeText(brief); } catch (_) {}
+            if (window.showToast) window.showToast('Ficha privada copiada', 'Incluye Store Code, motivo y material (fuera de la URL).');
             return;
         }
         const eqBtn = e.target.closest('.si-eq-btn');
@@ -2697,7 +2763,9 @@ function initStoreInsightPanel(ctx = {}) {
         if (!code) return;
         const contextCheck = document.getElementById('siCaseCheck').value;
         const actionTaken = document.getElementById('siCaseAction').value.trim();
+        const workedTopic = document.getElementById('siCaseWorkedTopic')?.value?.trim() || '';
         const observableBehavior = document.getElementById('siCaseBehavior').value.trim();
+        const behaviorImproved = document.getElementById('siCaseBehaviorImproved')?.value || 'pending';
         const computedStatus = targetStatus === 'Cerrado'
             ? 'Cerrado'
             : (contextCheck === 'stock_issue' ? 'Escalado stock' : (contextCheck === 'training_confirmed' ? 'Acción formativa' : 'En seguimiento'));
@@ -2708,10 +2776,12 @@ function initStoreInsightPanel(ctx = {}) {
                 status: computedStatus,
                 contextCheck,
                 actionTaken,
+                workedTopic,
+                behaviorImproved,
                 observableBehavior
             });
             if (siState.mode === 'private' && window.api?.upsertInsightCase) {
-                await window.api.upsertInsightCase({ storeCode: code, gama: 'X18_SERIES', status: computedStatus, contextCheck, actionTaken, observableBehavior });
+                await window.api.upsertInsightCase({ storeCode: code, gama: 'X18_SERIES', status: computedStatus, contextCheck, actionTaken, workedTopic, behaviorImproved, observableBehavior });
             }
             closeCaseModal();
             renderAll();
