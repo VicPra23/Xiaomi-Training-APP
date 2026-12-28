@@ -364,6 +364,8 @@ function initStoreInsightPanel(ctx = {}) {
         completedReports: [],
         calendarEvents: [],
         blockedDays: {},
+        trainerProfiles: {},
+        provinceOwners: {},
         forcedStoreCodes: [],
         lastAudit: null,
         selectedStoreCode: null,
@@ -411,6 +413,8 @@ function initStoreInsightPanel(ctx = {}) {
         siState.completedReports = Array.isArray(remote.completedReports) ? remote.completedReports : [];
         siState.calendarEvents = Array.isArray(remote.calendarEvents) ? remote.calendarEvents : [];
         siState.blockedDays = remote.blockedDays && typeof remote.blockedDays === 'object' ? remote.blockedDays : {};
+        siState.trainerProfiles = remote.trainerProfiles && typeof remote.trainerProfiles === 'object' ? remote.trainerProfiles : {};
+        siState.provinceOwners = remote.provinceOwners && typeof remote.provinceOwners === 'object' ? remote.provinceOwners : {};
         siState.agendaConnected = Boolean(remote.agendaConnected);
         if (remote.calendarWebUrl) siState.calendarWebUrl = remote.calendarWebUrl;
         if (Array.isArray(remote.calendarTeam) && remote.calendarTeam.length > 0) {
@@ -431,15 +435,19 @@ function initStoreInsightPanel(ctx = {}) {
     };
 
     const buildZoneRoutesCsv = (drafts) => {
-        const headers = ['Zona', 'Formador', 'Store Code', 'Tienda', 'Fecha propuesta', 'Modalidad', 'Duración (min)', 'Revisita', 'Motivo', 'Objetivo', 'Material'];
+        const headers = ['Zona', 'Provincia/Ciudad', 'Formador', 'Store Code', 'Tienda', 'Fecha propuesta', 'Modalidad', 'Duración (min)', 'Base duración', 'Desplazamiento (min)', 'Km estimados', 'Revisita', 'Motivo', 'Objetivo', 'Material'];
         const rows = (drafts || []).map(d => [
             regionLabelEs(d.region || d.cluster),
+            d.locationLabel || d.cluster || '',
             d.owner,
             d.storeCode,
             d.storeName,
             d.suggestedDate,
             d.modality,
             d.durationMin,
+            d.durationSource || '',
+            d.travelMinutes ?? '',
+            d.distanceKm ?? '',
             d.reviewDate,
             d.reason,
             d.objective,
@@ -556,6 +564,9 @@ function initStoreInsightPanel(ctx = {}) {
             inboxRows: filteredRows,
             existingAgenda: siState.calendarEvents,
             blockedDays: siState.blockedDays,
+            storeMap: siState.storeMap,
+            trainerProfiles: siState.trainerProfiles,
+            provinceOwners: siState.provinceOwners,
             trainerId: trainerFilter,
             forcedStoreCodes: siState.forcedStoreCodes,
             calendarBaseUrl: siState.calendarWebUrl,
@@ -711,21 +722,36 @@ function initStoreInsightPanel(ctx = {}) {
             const zonesHtml = routePlan.drafts.length === 0
                 ? '<div style="padding:12px; color:var(--text-muted);">No hay borradores propuestos para este filtro.</div>'
                 : Array.from(byZone.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([zoneKey, items]) => {
-                    const trainers = Array.from(new Set(items.map(i => i.owner).filter(Boolean))).join(', ');
-                    return `
-                    <div class="si-zone-card">
-                        <div class="si-zone-head">
-                            <div>
-                                <strong>Zona ${esc(regionLabelEs(zoneKey))}</strong>
-                                <span style="font-size:0.75rem; color:var(--text-muted); margin-left:8px;">${items.length} paradas · Formador: ${esc(trainers || 'Sin asignar')}</span>
+                    const trainers = Array.from(new Set(items.map(i => i.owner).filter(Boolean)));
+                    const profileBadges = trainers.map(t => {
+                        const prof = siState.trainerProfiles?.[t];
+                        if (!prof || !prof.sampleReports) return '';
+                        return `${t}: ${prof.avgOnsiteVisitMin ?? 60}m pres. / ${prof.avgRemoteSessionMin ?? 20}m rem. · cupo ${prof.avgDailyCapacityMin ?? 360}m${prof.homeProvince ? ` · base ${prof.homeProvince}` : ''}`;
+                    }).filter(Boolean).join(' | ');
+
+                    const byDay = new Map();
+                    items.forEach(d => {
+                        if (!byDay.has(d.suggestedDate)) byDay.set(d.suggestedDate, []);
+                        byDay.get(d.suggestedDate).push(d);
+                    });
+
+                    const daysHtml = Array.from(byDay.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([dayStr, dayItems]) => {
+                        const firstOwner = dayItems[0]?.owner || '';
+                        const ds = routePlan.daySummaries?.[`${firstOwner}|${dayStr}`];
+                        const dayMeta = ds
+                            ? `${ds.visitsCount} pres. / ${ds.remoteCount} rem. · ${ds.trainingMinutes}m form. + ${ds.travelMinutes}m desplaz. (${ds.totalKm} km) · ${ds.totalMinutes}/${ds.capacityMin}m`
+                            : `${dayItems.length} paradas`;
+                        return `
+                        <div style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
+                            <div style="font-size:0.74rem; font-weight:700; color:var(--text-muted); padding:2px 4px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                                <span>Día ${esc(dayStr)}</span>
+                                <span>${esc(dayMeta)}</span>
                             </div>
-                            <button type="button" class="btn-secondary si-export-zone-btn" data-zone="${esc(zoneKey)}" style="font-size:0.74rem; padding:4px 10px;">Exportar zona (CSV)</button>
-                        </div>
-                        ${items.map(d => `
+                            ${dayItems.map(d => `
                             <div style="padding:10px; border-radius:10px; border:1px solid var(--border-main); background:var(--bg-card, #fff); display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center;">
                                 <div style="font-size:0.8rem;">
-                                    <div><span style="font-weight:700; color:var(--xiaomi-orange);">[BORRADOR]</span> <strong>${esc(d.storeName)}</strong> · ${esc(d.owner)}</div>
-                                    <div style="margin-top:3px;"><strong>${esc(d.suggestedDate)}</strong> · ${esc(d.modality)} · ${esc(d.durationMin)} min · Revisita: ${esc(d.reviewDate)}</div>
+                                    <div><span style="font-weight:700; color:var(--xiaomi-orange);">[BORRADOR]</span> <strong>${esc(d.storeName)}</strong> · ${esc(d.owner)}${d.locationLabel ? ` · ${esc(d.locationLabel)}` : ''}</div>
+                                    <div style="margin-top:3px;"><strong>${esc(d.modality)}</strong> · ${esc(d.durationMin)} min <span style="color:var(--text-muted);">(${esc(d.durationSource || '')})</span> · ${esc(d.travelNote)} · Revisita: ${esc(d.reviewDate)}</div>
                                     <div style="color:var(--text-muted); font-size:0.74rem; margin-top:2px;">${esc(d.commercialExplanation || d.reason)}</div>
                                 </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -734,8 +760,21 @@ function initStoreInsightPanel(ctx = {}) {
                                         ? `<a href="${esc(d.calendarDeepLink)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size:0.74rem; padding:5px 10px; text-decoration:none;">Confirmar en Calendario</a>`
                                         : `<button type="button" disabled class="btn-secondary" style="font-size:0.74rem; padding:5px 10px; opacity:0.6; cursor:not-allowed;">Pendiente de validación</button>`}
                                 </div>
+                            </div>`).join('')}
+                        </div>`;
+                    }).join('');
+
+                    return `
+                    <div class="si-zone-card">
+                        <div class="si-zone-head">
+                            <div>
+                                <strong>Zona ${esc(regionLabelEs(zoneKey))}</strong>
+                                <span style="font-size:0.75rem; color:var(--text-muted); margin-left:8px;">${items.length} paradas · ${byDay.size} día(s) · Formador: ${esc(trainers.join(', ') || 'Sin asignar')}</span>
+                                ${profileBadges ? `<div style="font-size:0.71rem; color:var(--text-muted); margin-top:2px;">Media real reportes → ${esc(profileBadges)}</div>` : ''}
                             </div>
-                        `).join('')}
+                            <button type="button" class="btn-secondary si-export-zone-btn" data-zone="${esc(zoneKey)}" style="font-size:0.74rem; padding:4px 10px;">Exportar zona (CSV)</button>
+                        </div>
+                        ${daysHtml}
                     </div>`;
                 }).join('');
 

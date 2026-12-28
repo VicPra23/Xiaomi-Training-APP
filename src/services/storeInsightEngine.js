@@ -909,17 +909,168 @@
         return { rows, channelReviews };
     }
 
+    const SPAIN_GEO_COORDS = {
+        'madrid': { lat: 40.4168, lon: -3.7038, province: 'Madrid', islandGroup: 'peninsula' },
+        'alcala de henares': { lat: 40.4818, lon: -3.3635, province: 'Madrid', islandGroup: 'peninsula' },
+        'getafe': { lat: 40.3057, lon: -3.7327, province: 'Madrid', islandGroup: 'peninsula' },
+        'leganes': { lat: 40.3272, lon: -3.7635, province: 'Madrid', islandGroup: 'peninsula' },
+        'alcorcon': { lat: 40.3458, lon: -3.8249, province: 'Madrid', islandGroup: 'peninsula' },
+        'majadahonda': { lat: 40.4735, lon: -3.8718, province: 'Madrid', islandGroup: 'peninsula' },
+        'alcobendas': { lat: 40.5475, lon: -3.6420, province: 'Madrid', islandGroup: 'peninsula' },
+        'mostoles': { lat: 40.3223, lon: -3.8649, province: 'Madrid', islandGroup: 'peninsula' },
+        'fuenlabrada': { lat: 40.2842, lon: -3.7942, province: 'Madrid', islandGroup: 'peninsula' },
+        'rivas': { lat: 40.3519, lon: -3.5356, province: 'Madrid', islandGroup: 'peninsula' },
+        'parla': { lat: 40.2361, lon: -3.7675, province: 'Madrid', islandGroup: 'peninsula' },
+        'san sebastian de los reyes': { lat: 40.5553, lon: -3.6267, province: 'Madrid', islandGroup: 'peninsula' },
+        'barcelona': { lat: 41.3874, lon: 2.1686, province: 'Barcelona', islandGroup: 'peninsula' },
+        'hospitalet': { lat: 41.3597, lon: 2.0998, province: 'Barcelona', islandGroup: 'peninsula' },
+        'badalona': { lat: 41.4500, lon: 2.2474, province: 'Barcelona', islandGroup: 'peninsula' },
+        'sabadell': { lat: 41.5433, lon: 2.1094, province: 'Barcelona', islandGroup: 'peninsula' },
+        'terrassa': { lat: 41.5632, lon: 2.0089, province: 'Barcelona', islandGroup: 'peninsula' },
+        'cornella': { lat: 41.3554, lon: 2.0706, province: 'Barcelona', islandGroup: 'peninsula' },
+        'mataro': { lat: 41.5381, lon: 2.4447, province: 'Barcelona', islandGroup: 'peninsula' },
+        'tarragona': { lat: 41.1189, lon: 1.2445, province: 'Tarragona', islandGroup: 'peninsula' },
+        'girona': { lat: 41.9794, lon: 2.8214, province: 'Girona', islandGroup: 'peninsula' },
+        'lleida': { lat: 41.6176, lon: 0.6200, province: 'Lleida', islandGroup: 'peninsula' },
+        'valencia': { lat: 39.4699, lon: -0.3763, province: 'Valencia', islandGroup: 'peninsula' },
+        'alicante': { lat: 38.3452, lon: -0.4810, province: 'Alicante', islandGroup: 'peninsula' },
+        'elche': { lat: 38.2669, lon: -0.6983, province: 'Alicante', islandGroup: 'peninsula' },
+        'castellon': { lat: 39.9864, lon: -0.0513, province: 'Castellón', islandGroup: 'peninsula' },
+        'murcia': { lat: 37.9922, lon: -1.1307, province: 'Murcia', islandGroup: 'peninsula' },
+        'cartagena': { lat: 37.6257, lon: -0.9966, province: 'Murcia', islandGroup: 'peninsula' },
+        'albacete': { lat: 38.9943, lon: -1.8585, province: 'Albacete', islandGroup: 'peninsula' },
+        'sevilla': { lat: 37.3891, lon: -5.9845, province: 'Sevilla', islandGroup: 'peninsula' },
+        'malaga': { lat: 36.7213, lon: -4.4214, province: 'Málaga', islandGroup: 'peninsula' },
+        'marbella': { lat: 36.5101, lon: -4.8824, province: 'Málaga', islandGroup: 'peninsula' },
+        'granada': { lat: 37.1773, lon: -3.5986, province: 'Granada', islandGroup: 'peninsula' },
+        'cordoba': { lat: 37.8882, lon: -4.7794, province: 'Córdoba', islandGroup: 'peninsula' },
+        'cadiz': { lat: 36.5271, lon: -6.2886, province: 'Cádiz', islandGroup: 'peninsula' },
+        'jerez': { lat: 36.6850, lon: -6.1261, province: 'Cádiz', islandGroup: 'peninsula' },
+        'huelva': { lat: 37.2614, lon: -6.9447, province: 'Huelva', islandGroup: 'peninsula' },
+        'almeria': { lat: 36.8340, lon: -2.4637, province: 'Almería', islandGroup: 'peninsula' },
+        'jaen': { lat: 37.7796, lon: -3.7849, province: 'Jaén', islandGroup: 'peninsula' },
+        'bilbao': { lat: 43.2630, lon: -2.9350, province: 'Vizcaya', islandGroup: 'peninsula' },
+        'vizcaya': { lat: 43.2630, lon: -2.9350, province: 'Vizcaya', islandGroup: 'peninsula' },
+        'barakaldo': { lat: 43.2973, lon: -2.9862, province: 'Vizcaya', islandGroup: 'peninsula' },
+        'san sebastian': { lat: 43.3183, lon: -1.9812, province: 'Guipúzcoa', islandGroup: 'peninsula' },
+        'donostia': { lat: 43.3183, lon: -1.9812, province: 'Guipúzcoa', islandGroup: 'peninsula' },
+        'vitoria': { lat: 42.8467, lon: -2.6716, province: 'Álava', islandGroup: 'peninsula' },
+        'santander': { lat: 43.4623, lon: -3.8099, province: 'Cantabria', islandGroup: 'peninsula' },
+        'oviedo': { lat: 43.3619, lon: -5.8494, province: 'Asturias', islandGroup: 'peninsula' },
+        'gijon': { lat: 43.5322, lon: -5.6611, province: 'Asturias', islandGroup: 'peninsula' },
+        'a coruna': { lat: 43.3623, lon: -8.4115, province: 'A Coruña', islandGroup: 'peninsula' },
+        'coruna': { lat: 43.3623, lon: -8.4115, province: 'A Coruña', islandGroup: 'peninsula' },
+        'vigo': { lat: 42.2406, lon: -8.7207, province: 'Pontevedra', islandGroup: 'peninsula' },
+        'santiago': { lat: 42.8782, lon: -8.5448, province: 'A Coruña', islandGroup: 'peninsula' },
+        'zaragoza': { lat: 41.6488, lon: -0.8891, province: 'Zaragoza', islandGroup: 'peninsula' },
+        'pamplona': { lat: 42.8125, lon: -1.6458, province: 'Navarra', islandGroup: 'peninsula' },
+        'logrono': { lat: 42.4627, lon: -2.4450, province: 'La Rioja', islandGroup: 'peninsula' },
+        'valladolid': { lat: 41.6523, lon: -4.7245, province: 'Valladolid', islandGroup: 'peninsula' },
+        'salamanca': { lat: 40.9701, lon: -5.6635, province: 'Salamanca', islandGroup: 'peninsula' },
+        'burgos': { lat: 42.3439, lon: -3.6969, province: 'Burgos', islandGroup: 'peninsula' },
+        'leon': { lat: 42.5987, lon: -5.5671, province: 'León', islandGroup: 'peninsula' },
+        'toledo': { lat: 39.8628, lon: -4.0273, province: 'Toledo', islandGroup: 'peninsula' },
+        'badajoz': { lat: 38.8794, lon: -6.9707, province: 'Badajoz', islandGroup: 'peninsula' },
+        'caceres': { lat: 39.4753, lon: -6.3724, province: 'Cáceres', islandGroup: 'peninsula' },
+        'palma': { lat: 39.5696, lon: 2.6502, province: 'Baleares', islandGroup: 'mallorca' },
+        'mallorca': { lat: 39.5696, lon: 2.6502, province: 'Baleares', islandGroup: 'mallorca' },
+        'ibiza': { lat: 38.9067, lon: 1.4206, province: 'Baleares', islandGroup: 'ibiza' },
+        'menorca': { lat: 39.9496, lon: 4.1104, province: 'Baleares', islandGroup: 'menorca' },
+        'las palmas': { lat: 28.1235, lon: -15.4363, province: 'Las Palmas', islandGroup: 'gran_canaria' },
+        'gran canaria': { lat: 28.0000, lon: -15.5800, province: 'Las Palmas', islandGroup: 'gran_canaria' },
+        'telde': { lat: 27.9924, lon: -15.4192, province: 'Las Palmas', islandGroup: 'gran_canaria' },
+        'tenerife': { lat: 28.4636, lon: -16.2518, province: 'Santa Cruz de Tenerife', islandGroup: 'tenerife' },
+        'santa cruz de tenerife': { lat: 28.4636, lon: -16.2518, province: 'Santa Cruz de Tenerife', islandGroup: 'tenerife' },
+        'la laguna': { lat: 28.4874, lon: -16.3159, province: 'Santa Cruz de Tenerife', islandGroup: 'tenerife' },
+        'lanzarote': { lat: 28.9630, lon: -13.5477, province: 'Las Palmas', islandGroup: 'lanzarote' },
+        'fuerteventura': { lat: 28.4997, lon: -13.8627, province: 'Las Palmas', islandGroup: 'fuerteventura' }
+    };
+    const GEO_KEYS_DESC = Object.keys(SPAIN_GEO_COORDS).sort((a, b) => b.length - a.length);
+
+    function normalizeGeoText(raw) {
+        return String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    function resolveStoreLocation(row, storeMap) {
+        const code = normalizeStoreCode(row?.storeCode);
+        const mapped = (Array.isArray(storeMap) && code)
+            ? storeMap.find(m => normalizeStoreCode(m.storeCode) === code)
+            : null;
+        const candidates = [
+            row?.city,
+            row?.province,
+            mapped?.city,
+            mapped?.province,
+            row?.storeName,
+            row?.title,
+            row?.location,
+            row?.cluster
+        ].filter(Boolean);
+
+        for (let i = 0; i < candidates.length; i++) {
+            const norm = normalizeGeoText(candidates[i]);
+            if (!norm) continue;
+            if (SPAIN_GEO_COORDS[norm]) {
+                return Object.assign({ matched: true, key: norm }, SPAIN_GEO_COORDS[norm]);
+            }
+            const padded = ` ${norm} `;
+            for (let k = 0; k < GEO_KEYS_DESC.length; k++) {
+                const gk = GEO_KEYS_DESC[k];
+                if (padded.includes(` ${gk} `)) {
+                    return Object.assign({ matched: true, key: gk }, SPAIN_GEO_COORDS[gk]);
+                }
+            }
+        }
+        return { matched: false, key: '', province: String(row?.province || mapped?.province || '').trim(), islandGroup: '' };
+    }
+
+    function estimateTravelBetween(locA, locB) {
+        if (!locA?.matched || !locB?.matched) {
+            return { compatibleSameDay: true, distanceKm: null, travelMinutes: null, reason: 'Sin ubicación verificada' };
+        }
+        if (locA.islandGroup !== locB.islandGroup) {
+            return { compatibleSameDay: false, distanceKm: null, travelMinutes: null, reason: 'Islas o territorios distintos (requiere día separado)' };
+        }
+        if (locA.key === locB.key) {
+            return { compatibleSameDay: true, distanceKm: 8, travelMinutes: 20, reason: `Misma plaza (${locA.province})` };
+        }
+        const toRad = deg => (deg * Math.PI) / 180;
+        const dLat = toRad(locB.lat - locA.lat);
+        const dLon = toRad(locB.lon - locA.lon);
+        const a = Math.sin(dLat / 2) ** 2
+            + Math.cos(toRad(locA.lat)) * Math.cos(toRad(locB.lat)) * (Math.sin(dLon / 2) ** 2);
+        const haversine = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        const roadKm = Math.round(haversine * 1.25);
+
+        if (locA.province === locB.province) {
+            const km = Math.max(15, roadKm);
+            const mins = Math.max(25, Math.round((km / 55) * 60));
+            return { compatibleSameDay: km <= 120 && mins <= 110, distanceKm: km, travelMinutes: mins, reason: `Misma provincia (${locA.province})` };
+        }
+        const mins = Math.max(25, Math.round((roadKm / 75) * 60));
+        return {
+            compatibleSameDay: roadKm <= 115 && mins <= 95,
+            distanceKm: roadKm,
+            travelMinutes: mins,
+            reason: roadKm <= 115 ? `Corredor cercano (${locA.province}–${locB.province})` : `Distancia alta (${roadKm} km · día separado)`
+        };
+    }
+
     function buildWeeklyRouteProposal(opts) {
         const inboxRows = opts?.inboxRows || [];
         const existingAgenda = opts?.existingAgenda || [];
         const blockedDays = opts?.blockedDays || {};
+        const storeMap = opts?.storeMap || [];
+        const trainerProfiles = opts?.trainerProfiles || {};
+        const provinceOwners = opts?.provinceOwners || {};
         const calendarBaseUrl = opts?.calendarBaseUrl || 'https://vicpra23.github.io/Calendario-Xiaomi/';
         const trainerFilter = (opts?.trainerId && opts.trainerId !== 'ALL') ? normalizeCalendarMemberId(opts.trainerId) : '';
         const defaultTrainerId = trainerFilter || 'TM1';
         const agendaConnected = opts?.agendaConnected !== undefined ? Boolean(opts.agendaConnected) : true;
         const isOfflineCache = Boolean(opts?.isOfflineCache);
-        const maxVisitsPerDay = Math.max(1, Number(opts?.maxVisitsPerDay) || 2);
-        const maxDailyMinutes = Math.max(60, Number(opts?.maxDailyMinutes) || 240);
+        const overrideMaxVisits = opts?.maxVisitsPerDay ? Math.max(1, Number(opts.maxVisitsPerDay)) : null;
+        const overrideMaxMinutes = opts?.maxDailyMinutes ? Math.max(60, Number(opts.maxDailyMinutes)) : null;
+        const maxRemotePerDay = Math.max(1, Number(opts?.maxRemotePerDay) || 4);
         const maxDataAgeDays = Math.max(1, Number(opts?.maxDataAgeDays) || 14);
 
         const todayRaw = opts?.todayDate ? new Date(opts.todayDate) : new Date();
@@ -977,26 +1128,63 @@
             .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
         const tentativeAgenda = activeFutureEvents.filter(ev => ev.tentative === true);
 
-        const assignedCountByMemberDay = {};
-        const assignedMinutesByMemberDay = {};
-        const assignedClustersByMemberDay = {};
-        const seedDayState = (memberId, dateStr, minutes, clusterText) => {
-            if (!dateStr) return;
+        const dayStateMap = {};
+        const getDayState = (memberId, dateStr) => {
             const k = `${memberId}|${dateStr}`;
-            assignedCountByMemberDay[k] = (assignedCountByMemberDay[k] || 0) + 1;
-            assignedMinutesByMemberDay[k] = (assignedMinutesByMemberDay[k] || 0) + minutes;
-            if (clusterText) {
-                if (!assignedClustersByMemberDay[k]) assignedClustersByMemberDay[k] = [];
-                assignedClustersByMemberDay[k].push(clusterText.toLowerCase());
+            if (!dayStateMap[k]) {
+                dayStateMap[k] = {
+                    memberId,
+                    date: dateStr,
+                    visitsCount: 0,
+                    remoteCount: 0,
+                    trainingMinutes: 0,
+                    travelMinutes: 0,
+                    totalMinutes: 0,
+                    totalKm: 0,
+                    locations: [],
+                    provinces: []
+                };
             }
+            return dayStateMap[k];
         };
 
         confirmedAgenda.forEach(ev => {
             const mId = normalizeCalendarMemberId(ev.memberId || defaultTrainerId) || defaultTrainerId;
-            seedDayState(mId, ev.date, parseEventDurationMin(ev), `${ev.title || ''} ${ev.location || ''}`);
+            if (!ev.date) return;
+            const st = getDayState(mId, ev.date);
+            const dur = parseEventDurationMin(ev);
+            st.visitsCount += 1;
+            st.trainingMinutes += dur;
+            st.totalMinutes += dur;
+            const evLoc = resolveStoreLocation(ev, storeMap);
+            if (evLoc.matched) {
+                st.locations.push(evLoc);
+                if (!st.provinces.includes(evLoc.province)) st.provinces.push(evLoc.province);
+            }
         });
 
+        const getTrainerCfg = (memberId) => {
+            const p = trainerProfiles[memberId] || trainerProfiles[normalizeCalendarMemberId(memberId)] || null;
+            const homeLoc = p?.homeProvince ? resolveStoreLocation({ province: p.homeProvince }, storeMap) : { matched: false };
+            return {
+                profile: p,
+                onsiteDurationMin: p?.avgOnsiteVisitMin || 60,
+                onsiteSource: p?.avgOnsiteVisitMin ? 'Media real reportes' : 'Estándar 60 min',
+                remoteCallMin: p?.avgRemoteSessionMin ? Math.min(30, p.avgRemoteSessionMin) : 20,
+                remoteFullMin: p?.avgRemoteSessionMin || 40,
+                remoteSource: p?.avgRemoteSessionMin ? 'Media real reportes' : 'Estándar remoto',
+                dailyCapacityMin: overrideMaxMinutes || p?.avgDailyCapacityMin || 360,
+                dailyVisitsCap: overrideMaxVisits || p?.avgStoresPerDay || 2,
+                homeLoc
+            };
+        };
+
         const forcedSet = new Set((opts?.forcedStoreCodes || []).map(c => normalizeStoreCode(c)).filter(Boolean));
+        const orderedRows = inboxRows.slice().sort((a, b) =>
+            (a.priorityRank ?? 9) - (b.priorityRank ?? 9)
+            || ((b.commercialPriority?.score || 0) - (a.commercialPriority?.score || 0))
+        );
+
         const drafts = [];
         const blockedByStock = [];
         const skippedByDataQuality = [];
@@ -1004,12 +1192,18 @@
         let remoteCount = 0;
         let leveragedCount = 0;
         let addedStopsCount = 0;
+        let totalTravelMinAll = 0;
+        let anyTravelKnown = false;
 
-        inboxRows.forEach(row => {
-            const memberId = normalizeCalendarMemberId(row.owner || defaultTrainerId) || defaultTrainerId;
+        orderedRows.forEach(row => {
+            const storeLoc = resolveStoreLocation(row, storeMap);
+            let memberId = normalizeCalendarMemberId(row.owner || '') || '';
+            if (!memberId && storeLoc.province && provinceOwners[storeLoc.province.toLowerCase()]) {
+                memberId = normalizeCalendarMemberId(provinceOwners[storeLoc.province.toLowerCase()]);
+            }
+            if (!memberId) memberId = defaultTrainerId;
             if (trainerFilter && memberId !== trainerFilter) return;
 
-            // Never allow manual forcing to bypass a confirmed stock/exposure block
             if (row.supportType === 'blocked' || row.status === 'Escalado stock') {
                 blockedByStock.push({
                     storeCode: row.storeCode,
@@ -1022,7 +1216,6 @@
             const isForced = forcedSet.has(row.storeCode);
             if (!isForced && row.supportType === 'none') return;
 
-            // Block stale or unconfirmed data from generating route proposals
             let rowStale = Boolean(row.dataStale);
             if (!rowStale && (row.cutoffDate || (row.latestIsoYear && row.latestIsoWeek))) {
                 const cutIso = computeCutDate(row.latestIsoYear, row.latestIsoWeek, row.latestDaysReported ?? 7, row.cutoffDate);
@@ -1041,62 +1234,149 @@
                 return;
             }
 
+            const tCfg = getTrainerCfg(memberId);
             const memberBlocked = blockedForMember(memberId);
             const memberAgenda = confirmedAgenda.filter(ev => normalizeCalendarMemberId(ev.memberId) === memberId);
 
-            // Strict join by Store Code only
             const existingForStore = memberAgenda.find(ev =>
                 ev.storeCode && normalizeStoreCode(ev.storeCode) === row.storeCode
             );
 
-            const canFitDay = (dateStr, durMin) => {
-                if (!dateStr || dateStr < todayIso || memberBlocked.has(dateStr)) return false;
-                const k = `${memberId}|${dateStr}`;
-                const cnt = assignedCountByMemberDay[k] || 0;
-                const mins = assignedMinutesByMemberDay[k] || 0;
-                return cnt < maxVisitsPerDay && (mins + durMin) <= maxDailyMinutes;
-            };
-
-            const pickBestVisitDate = (durMin) => {
-                const clusterToken = String(row.cluster || row.region || '').trim().toLowerCase();
-                if (clusterToken) {
-                    const candidateDays = Array.from(new Set(
-                        Object.keys(assignedClustersByMemberDay)
-                            .filter(k => k.startsWith(`${memberId}|`))
-                            .filter(k => assignedClustersByMemberDay[k].some(txt => txt.includes(clusterToken)))
-                            .map(k => k.split('|')[1])
-                    )).sort();
-                    const matchDay = candidateDays.find(d => canFitDay(d, durMin));
-                    if (matchDay) return matchDay;
-                }
-                for (let offset = 1; offset <= 30; offset++) {
-                    const candidate = nextBusinessDate(scheduleFloorDate, offset, memberBlocked);
-                    if (canFitDay(candidate, durMin)) return candidate;
-                }
-                return nextBusinessDate(scheduleFloorDate, 1, memberBlocked);
-            };
-
             let modality = 'Llamada / Remoto';
-            let durationMin = 15;
+            let durationMin = tCfg.remoteCallMin;
+            let durationSource = tCfg.remoteSource;
             let suggestedDate = nextBusinessDate(scheduleFloorDate, 1, memberBlocked);
+            let legTravelMin = 0;
+            let legDistanceKm = 0;
+            let travelNote = 'Sesión remota (0 km desplazamiento)';
 
             if (row.supportType === 'remote' && !isForced) {
                 remoteCount++;
-                modality = 'Llamada / Remoto (primera opción)';
-                durationMin = 15;
-                seedDayState(memberId, suggestedDate, durationMin, '');
+                const isQuickValidation = row.status === 'Validar con tienda';
+                durationMin = isQuickValidation ? tCfg.remoteCallMin : tCfg.remoteFullMin;
+                durationSource = tCfg.remoteSource;
+                modality = isQuickValidation ? 'Llamada / Validación remota' : 'Microformación remota';
+                legTravelMin = 0;
+                legDistanceKm = 0;
+
+                let pickedRemoteDate = '';
+                for (let offset = 1; offset <= 40; offset++) {
+                    const cand = nextBusinessDate(scheduleFloorDate, offset, memberBlocked);
+                    if (cand < todayIso || memberBlocked.has(cand)) continue;
+                    const st = getDayState(memberId, cand);
+                    if (st.remoteCount < maxRemotePerDay && (st.totalMinutes + durationMin) <= tCfg.dailyCapacityMin) {
+                        pickedRemoteDate = cand;
+                        break;
+                    }
+                }
+                suggestedDate = pickedRemoteDate || nextBusinessDate(scheduleFloorDate, 1, memberBlocked);
+                const st = getDayState(memberId, suggestedDate);
+                st.remoteCount += 1;
+                st.trainingMinutes += durationMin;
+                st.totalMinutes += durationMin;
             } else if (existingForStore) {
                 leveragedCount++;
+                durationMin = Math.min(30, tCfg.onsiteDurationMin);
+                durationSource = tCfg.onsiteSource;
                 modality = `Aprovechar visita confirmada (${existingForStore.date})`;
-                durationMin = 20;
                 suggestedDate = existingForStore.date;
-                seedDayState(memberId, suggestedDate, durationMin, row.cluster || row.region);
+                legTravelMin = 0;
+                legDistanceKm = 0;
+                travelNote = 'Visita ya agendada (0 min desplazamiento extra)';
+                const st = getDayState(memberId, suggestedDate);
+                st.trainingMinutes += durationMin;
+                st.totalMinutes += durationMin;
             } else {
                 addedStopsCount++;
-                durationMin = 45;
-                suggestedDate = pickBestVisitDate(durationMin);
-                modality = `Nueva parada agrupada (${row.cluster || row.region})`;
-                seedDayState(memberId, suggestedDate, durationMin, row.cluster || row.region);
+                durationMin = tCfg.onsiteDurationMin;
+                durationSource = tCfg.onsiteSource;
+
+                const candidateDays = [];
+                for (let offset = 1; offset <= 40; offset++) {
+                    const cand = nextBusinessDate(scheduleFloorDate, offset, memberBlocked);
+                    if (cand >= todayIso && !memberBlocked.has(cand) && !candidateDays.includes(cand)) {
+                        candidateDays.push(cand);
+                    }
+                }
+
+                // 1) Try grouping onto an existing compatible day (same corridor / island / within capacity)
+                let bestExisting = null;
+                candidateDays.slice(0, 15).forEach(cand => {
+                    const st = dayStateMap[`${memberId}|${cand}`];
+                    if (!st || st.visitsCount === 0 || st.visitsCount >= tCfg.dailyVisitsCap) return;
+                    let compatible = true;
+                    let minLegMin = null;
+                    let minLegKm = null;
+                    let legReason = 'Sin ubicación verificada';
+
+                    if (storeLoc.matched && st.locations.length > 0) {
+                        for (let i = 0; i < st.locations.length; i++) {
+                            const est = estimateTravelBetween(st.locations[i], storeLoc);
+                            if (!est.compatibleSameDay) { compatible = false; break; }
+                            if (est.travelMinutes !== null && (minLegMin === null || est.travelMinutes < minLegMin)) {
+                                minLegMin = est.travelMinutes;
+                                minLegKm = est.distanceKm;
+                                legReason = est.reason;
+                            }
+                        }
+                    } else if (storeLoc.matched && st.provinces.length > 0 && !st.provinces.includes(storeLoc.province)) {
+                        compatible = false;
+                    }
+                    if (!compatible) return;
+                    const addedMin = durationMin + (minLegMin || 0);
+                    if ((st.totalMinutes + addedMin) > tCfg.dailyCapacityMin) return;
+
+                    if (!bestExisting || (minLegMin ?? 999) < (bestExisting.travelMin ?? 999)) {
+                        bestExisting = { date: cand, travelMin: minLegMin, distanceKm: minLegKm, reason: legReason };
+                    }
+                });
+
+                if (bestExisting) {
+                    suggestedDate = bestExisting.date;
+                    legTravelMin = bestExisting.travelMin;
+                    legDistanceKm = bestExisting.distanceKm;
+                    travelNote = legTravelMin !== null
+                        ? `${legTravelMin} min (${legDistanceKm} km · ${bestExisting.reason})`
+                        : 'Agrupado en mismo día (sin coordenadas verificadas)';
+                } else {
+                    // 2) Open the earliest business day with capacity (using homeProvince leg if known)
+                    let homeEst = { travelMinutes: null, distanceKm: null, reason: 'Sin ubicación verificada' };
+                    if (storeLoc.matched && tCfg.homeLoc.matched) {
+                        homeEst = estimateTravelBetween(tCfg.homeLoc, storeLoc);
+                    }
+                    const baseTravel = homeEst.travelMinutes || 0;
+                    let pickedFresh = '';
+                    for (let i = 0; i < candidateDays.length; i++) {
+                        const cand = candidateDays[i];
+                        const st = getDayState(memberId, cand);
+                        if (st.visitsCount === 0 && (st.totalMinutes + durationMin + baseTravel) <= tCfg.dailyCapacityMin) {
+                            pickedFresh = cand;
+                            break;
+                        }
+                    }
+                    suggestedDate = pickedFresh || candidateDays[0];
+                    legTravelMin = homeEst.travelMinutes;
+                    legDistanceKm = homeEst.distanceKm;
+                    travelNote = legTravelMin !== null
+                        ? `${legTravelMin} min desde base (${legDistanceKm} km · ${homeEst.reason})`
+                        : 'Sin coordenadas verificadas';
+                }
+
+                const st = getDayState(memberId, suggestedDate);
+                st.visitsCount += 1;
+                st.trainingMinutes += durationMin;
+                st.travelMinutes += (legTravelMin || 0);
+                st.totalMinutes += durationMin + (legTravelMin || 0);
+                st.totalKm += (legDistanceKm || 0);
+                if (storeLoc.matched) {
+                    st.locations.push(storeLoc);
+                    if (!st.provinces.includes(storeLoc.province)) st.provinces.push(storeLoc.province);
+                }
+                if (legTravelMin !== null) {
+                    anyTravelKnown = true;
+                    totalTravelMinAll += legTravelMin;
+                }
+                modality = `Visita presencial (${storeLoc.province || row.cluster || row.region})`;
             }
 
             const objective = row.supportType === 'remote' && !isForced
@@ -1108,19 +1388,18 @@
             const reviewDate = nextBusinessDate(new Date(`${suggestedDate}T12:00:00Z`), 7, memberBlocked);
             const channelId = row.chain === 'MM' ? 'media_markt' : (row.chain === 'ECI' ? 'eci' : 'otros');
 
-            // Privacy-safe Calendar URL: only scheduling metadata, never storeCode/caseId/reason/internal briefs
             const params = new URLSearchParams({
                 action: 'draft',
                 member: memberId,
                 channel: channelId,
                 date: suggestedDate,
                 duration: String(durationMin),
-                title: `Apoyo en ruta · ${row.cluster || row.region || 'Zona'}`
+                title: `Apoyo en ruta · ${storeLoc.province || row.cluster || row.region || 'Zona'}`
             });
 
             const privateBrief = [
                 `[STORE_CODE:${row.storeCode}]`,
-                `Tienda: ${row.storeName} (${row.chain} · ${row.cluster || row.region})`,
+                `Tienda: ${row.storeName} (${row.chain} · ${storeLoc.province || row.cluster || row.region})`,
                 `Motivo: ${row.reason}`,
                 `Objetivo: ${objective}`,
                 `Material: ${material}`,
@@ -1130,13 +1409,17 @@
             drafts.push({
                 storeCode: row.storeCode,
                 storeName: row.storeName,
+                region: row.region || '',
                 cluster: row.cluster || row.region,
+                locationLabel: storeLoc.province || row.cluster || row.region || '',
                 owner: memberId,
                 modality,
                 suggestedDate,
                 durationMin,
-                travelMinutes: null,
-                travelNote: 'Agrupado por zona (sin coordenadas verificadas)',
+                durationSource,
+                distanceKm: legDistanceKm,
+                travelMinutes: legTravelMin,
+                travelNote,
                 reason: row.reason,
                 objective,
                 material,
@@ -1150,6 +1433,23 @@
             });
         });
 
+        const daySummaries = {};
+        Object.keys(dayStateMap).forEach(k => {
+            const st = dayStateMap[k];
+            daySummaries[k] = {
+                memberId: st.memberId,
+                date: st.date,
+                visitsCount: st.visitsCount,
+                remoteCount: st.remoteCount,
+                trainingMinutes: st.trainingMinutes,
+                travelMinutes: st.travelMinutes,
+                totalMinutes: st.totalMinutes,
+                totalKm: st.totalKm,
+                capacityMin: getTrainerCfg(st.memberId).dailyCapacityMin,
+                provinces: st.provinces
+            };
+        });
+
         return {
             agendaConnected,
             isOfflineCache,
@@ -1159,6 +1459,8 @@
             blockedByStock,
             skippedByDataQuality,
             dataFreshnessNote: hasInvalidData ? 'Existen cortes antiguos o sin confirmar: aprobación bloqueada.' : 'Corte vigente verificado.',
+            daySummaries,
+            trainerProfilesUsed: trainerProfiles,
             beforeSummary: {
                 scheduledVisits: confirmedAgenda.length,
                 tentativeVisits: tentativeAgenda.length,
@@ -1177,8 +1479,11 @@
                 remoteCount,
                 leveragedCount,
                 addedStopsCount,
-                extraMinutesKnown: false,
-                travelNote: 'Agrupación por clúster de zona respetando tope diario sin inventar minutos'
+                extraMinutesKnown: anyTravelKnown,
+                totalTravelMinutes: anyTravelKnown ? totalTravelMinAll : null,
+                travelNote: anyTravelKnown
+                    ? `Desplazamiento estimado: ${totalTravelMinAll} min · reparto multidía según distancia, islas y tiempos de reporte`
+                    : 'Reparto multidía respetando tope diario y tiempos de reporte sin inventar coordenadas'
             },
             drafts
         };
@@ -1188,10 +1493,13 @@
         CHAIN_DAILY_WEIGHTS,
         BLOCKED_SHEETS,
         FORMULA_ERRORS,
+        SPAIN_GEO_COORDS,
         normalizeStoreCode,
         normalizeChainCode,
         normalizeCalendarMemberId,
         extractSpreadsheetId,
+        resolveStoreLocation,
+        estimateTravelBetween,
         isoWeekMondayUTC,
         isoWeekSerial,
         compareIsoCut,

@@ -21,7 +21,7 @@ const CONFIG = {
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
   CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
   CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
-  VERSION: "V56.0",
+  VERSION: "V56.1",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -4093,26 +4093,144 @@ function getStoreInsightState(p, session) {
     });
 
     const completedReports = [];
+    const trainerProfiles = {};
+    const provinceOwners = {};
+    const storeGeoByCode = {};
     try {
       const repSheet = ss.getSheetByName(CONFIG.REPORTES_SHEET_NAME);
       if (repSheet) {
         const repColMap = _getColMap(repSheet);
         const repVals = _getValuesCached(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME, false);
-        for (let r = Math.max(1, repVals.length - 400); r < repVals.length; r++) {
+        const accByTrainer = {};
+        const provTrainerCounts = {};
+        const recentRepStart = Math.max(1, repVals.length - 400);
+        const scanStart = Math.max(1, repVals.length - 1500);
+        const parseDurMin = function(v) {
+          if (v === null || v === undefined || v === "") return 0;
+          const n = typeof v === "number" ? v : parseFloat(String(v).replace(",", ".").replace(/[^0-9.]/g, ""));
+          return (isFinite(n) && n > 0 && n <= 16) ? Math.round(n * 60) : 0;
+        };
+        const round5 = function(val, minV, maxV) {
+          const r = Math.round(val / 5) * 5;
+          return Math.max(minV, Math.min(maxV, r));
+        };
+
+        for (let r = scanStart; r < repVals.length; r++) {
           const row = repVals[r];
+          const rawTrainer = repColMap.TRAINER !== undefined ? row[repColMap.TRAINER] : row[1];
+          const memberId = _normalizeTrainerMemberId(rawTrainer);
+          const fVal = repColMap.FECHA !== undefined ? row[repColMap.FECHA] : "";
+          const fDate = fVal instanceof Date ? fVal : parseDateStable(fVal);
+          const fIso = fDate ? (fDate.getFullYear() + "-" + ("0" + (fDate.getMonth() + 1)).slice(-2) + "-" + ("0" + fDate.getDate()).slice(-2)) : String(fVal || "");
+          const met = repColMap.METODOLOGIA !== undefined ? String(row[repColMap.METODOLOGIA] || "").trim().toLowerCase() : "";
+          const durMin = repColMap.HORAS !== undefined ? parseDurMin(row[repColMap.HORAS]) : 0;
+          const nStores = repColMap.TIENDAS !== undefined ? (parseInt(row[repColMap.TIENDAS], 10) || 0) : 0;
+          const prov = repColMap.PROVINCIA !== undefined ? String(row[repColMap.PROVINCIA] || "").trim() : "";
+          const city = repColMap.CIUDAD !== undefined ? String(row[repColMap.CIUDAD] || "").trim() : "";
+
+          if (memberId && (durMin > 0 || prov)) {
+            if (!accByTrainer[memberId]) {
+              accByTrainer[memberId] = {
+                onsiteMinSum: 0, onsiteStoresSum: 0,
+                remoteMinSum: 0, remoteCount: 0,
+                travelMinSum: 0, travelCount: 0,
+                dailyMap: {}, provCounts: {}, sampleReports: 0
+              };
+            }
+            const acc = accByTrainer[memberId];
+            acc.sampleReports++;
+            if (prov) {
+              acc.provCounts[prov] = (acc.provCounts[prov] || 0) + 1;
+              if (!provTrainerCounts[prov]) provTrainerCounts[prov] = {};
+              provTrainerCounts[prov][memberId] = (provTrainerCounts[prov][memberId] || 0) + 1;
+            }
+            const isOnsite = (met === "pos" || met === "classroom" || met === "evento" || met === "hospitality");
+            const isRemote = (met === "webinar" || met === "live");
+            const isTravel = (met === "viaje");
+            if (isOnsite && durMin > 0) {
+              const effStores = Math.max(1, nStores);
+              acc.onsiteMinSum += durMin;
+              acc.onsiteStoresSum += effStores;
+              if (fIso) {
+                if (!acc.dailyMap[fIso]) acc.dailyMap[fIso] = { min: 0, stores: 0 };
+                acc.dailyMap[fIso].min += durMin;
+                acc.dailyMap[fIso].stores += effStores;
+              }
+            } else if (isRemote && durMin > 0) {
+              acc.remoteMinSum += durMin;
+              acc.remoteCount++;
+            } else if (isTravel && durMin > 0) {
+              acc.travelMinSum += durMin;
+              acc.travelCount++;
+              if (fIso) {
+                if (!acc.dailyMap[fIso]) acc.dailyMap[fIso] = { min: 0, stores: 0 };
+                acc.dailyMap[fIso].min += durMin;
+              }
+            }
+          }
+
           const rawCode = repColMap.STORE_CODE !== undefined ? String(row[repColMap.STORE_CODE] || "").trim().toUpperCase() : "";
           const distName = repColMap.DISTRIBUIDOR !== undefined ? String(row[repColMap.DISTRIBUIDOR] || "").trim().toLowerCase() : "";
           const resolvedCode = rawCode || (distName ? (aliasToCode[distName] || "") : "");
           if (!resolvedCode) continue;
-          const fVal = repColMap.FECHA !== undefined ? row[repColMap.FECHA] : "";
-          const fDate = fVal instanceof Date ? fVal : parseDateStable(fVal);
-          const fIso = fDate ? (fDate.getFullYear() + "-" + ("0" + (fDate.getMonth() + 1)).slice(-2) + "-" + ("0" + fDate.getDate()).slice(-2)) : String(fVal || "");
-          completedReports.push({
-            storeCode: resolvedCode,
-            fecha: fIso,
-            contenidos: repColMap.CONTENIDOS !== undefined ? String(row[repColMap.CONTENIDOS] || "") : ""
-          });
+          if (!storeGeoByCode[resolvedCode]) storeGeoByCode[resolvedCode] = { province: prov, city: city, lastTrainer: memberId };
+          else {
+            if (prov) storeGeoByCode[resolvedCode].province = prov;
+            if (city) storeGeoByCode[resolvedCode].city = city;
+            if (memberId) storeGeoByCode[resolvedCode].lastTrainer = memberId;
+          }
+          if (r >= recentRepStart) {
+            completedReports.push({
+              storeCode: resolvedCode,
+              fecha: fIso,
+              province: prov,
+              city: city,
+              contenidos: repColMap.CONTENIDOS !== undefined ? String(row[repColMap.CONTENIDOS] || "") : ""
+            });
+          }
         }
+
+        Object.keys(accByTrainer).forEach(function(mId) {
+          const acc = accByTrainer[mId];
+          const avgOnsite = acc.onsiteStoresSum > 0 ? round5(acc.onsiteMinSum / acc.onsiteStoresSum, 30, 180) : null;
+          const avgRemote = acc.remoteCount > 0 ? round5(acc.remoteMinSum / acc.remoteCount, 15, 90) : null;
+          const avgTravel = acc.travelCount > 0 ? round5(acc.travelMinSum / acc.travelCount, 20, 180) : null;
+          const fieldDays = Object.keys(acc.dailyMap).map(function(dKey) { return acc.dailyMap[dKey]; }).filter(function(fd) { return fd.stores > 0; });
+          let avgCap = 360;
+          let avgStores = 2;
+          if (fieldDays.length > 0) {
+            const capSum = fieldDays.reduce(function(s, fd) { return s + fd.min; }, 0);
+            const stSum = fieldDays.reduce(function(s, fd) { return s + fd.stores; }, 0);
+            avgCap = Math.max(240, Math.min(420, round5(capSum / fieldDays.length, 240, 420)));
+            avgStores = Math.max(1, Math.min(3, Math.round(stSum / fieldDays.length)));
+          }
+          const sortedProvs = Object.keys(acc.provCounts).sort(function(a, b) { return acc.provCounts[b] - acc.provCounts[a]; });
+          trainerProfiles[mId] = {
+            avgOnsiteVisitMin: avgOnsite,
+            avgRemoteSessionMin: avgRemote,
+            avgTravelMin: avgTravel,
+            avgDailyCapacityMin: avgCap,
+            avgStoresPerDay: avgStores,
+            homeProvince: sortedProvs[0] || "",
+            coveredProvinces: sortedProvs.slice(0, 10),
+            sampleReports: acc.sampleReports
+          };
+        });
+
+        Object.keys(provTrainerCounts).forEach(function(prov) {
+          const counts = provTrainerCounts[prov];
+          const best = Object.keys(counts).sort(function(a, b) { return counts[b] - counts[a]; })[0];
+          if (best) provinceOwners[prov.toLowerCase()] = best;
+        });
+
+        storeMap.forEach(function(m) {
+          const c = String(m.storeCode || "").trim().toUpperCase();
+          const geo = storeGeoByCode[c];
+          if (geo) {
+            if (!m.province && geo.province) m.province = geo.province;
+            if (!m.city && geo.city) m.city = geo.city;
+          }
+        });
       }
     } catch (repErr) {}
 
@@ -4127,6 +4245,8 @@ function getStoreInsightState(p, session) {
     let outEvents = calCtx.calendarEvents;
     let outBlocked = calCtx.blockedDays;
     let outImportLog = toObjects(logSheet).slice(-20);
+    let outTrainerProfiles = trainerProfiles;
+    let outProvinceOwners = provinceOwners;
 
     if (!isAdminSession) {
       const trainerMember = _normalizeTrainerMemberId(session && session.user);
@@ -4160,6 +4280,12 @@ function getStoreInsightState(p, session) {
       });
       outBlocked = filteredBlocked;
       outImportLog = [];
+      outTrainerProfiles = trainerMember && trainerProfiles[trainerMember] ? (function() { const o = {}; o[trainerMember] = trainerProfiles[trainerMember]; return o; })() : {};
+      const filteredProvOwners = {};
+      Object.keys(provinceOwners).forEach(function(pk) {
+        if (trainerMember && provinceOwners[pk] === trainerMember) filteredProvOwners[pk] = provinceOwners[pk];
+      });
+      outProvinceOwners = filteredProvOwners;
     }
 
     return {
@@ -4176,6 +4302,8 @@ function getStoreInsightState(p, session) {
       snapshots: outSnapshots,
       cases: outCases,
       completedReports: outReports,
+      trainerProfiles: outTrainerProfiles,
+      provinceOwners: outProvinceOwners,
       importLog: outImportLog
     };
   } catch (e) {

@@ -123,7 +123,7 @@ test('evaluateStoreInsights handles channel-wide drop, Scenarios A/B/C, single c
         inboxRows: evalRes.rows,
         existingAgenda: [{ storeCode: 'DEMO-ECI-02', date: '2026-12-28', title: 'Visita ECI Demo Este' }]
     });
-    assert.ok(route.drafts.every(d => d.tentative === true && d.approved === false && d.travelMinutes === null));
+    assert.ok(route.drafts.every(d => d.tentative === true && d.approved === false && (d.travelMinutes === null || Number.isFinite(d.travelMinutes))));
     assert.ok(route.drafts.some(d => d.calendarDeepLink.includes('action=draft')));
 });
 
@@ -596,7 +596,7 @@ test('V56.0: dedicated #tiendas view with 5-column table, channel review filter,
     const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
     const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
 
-    assert.ok(mainCode.includes("'#tiendas': { src: 'src/views/Stores.js?v=56.0', global: 'renderStores' }"), 'Router must register #tiendas');
+    assert.match(mainCode, /'#tiendas': \{ src: 'src\/views\/Stores\.js\?v=56\.\d+', global: 'renderStores' \}/, 'Router must register #tiendas');
     assert.ok(mainCode.includes("case '#tiendas': renderStores(app); break;"), 'Router must renderStores for #tiendas');
     assert.ok(swCode.includes("'./src/views/Stores.js'"), 'sw.js APP_SHELL must cache Stores.js');
     assert.equal(dashCode.includes('storeInsightSection'), false, 'Dashboard.js must not embed Store Insight');
@@ -609,4 +609,64 @@ test('V56.0: dedicated #tiendas view with 5-column table, channel review filter,
     assert.ok(storesCode.includes('si-zone-card') && storesCode.includes('si-export-zone-btn'), 'Routes must group by Zone with per-zone CSV export');
     assert.ok(storesCode.includes('siExportRoutesCsvBtn') && storesCode.includes('siExportInboxCsvBtn'), 'Must expose CSV exports for routes and stores');
     assert.ok(storesCode.includes("if (/^[=+\\-@]/.test(s)) s = `'${s}`;"), 'CSV export must sanitize formula prefixes');
+});
+
+test('V56.1: distributes remote and physical stops across days using real report times, distances, and islands', () => {
+    const today = '2026-12-28T12:00:00Z';
+
+    // 1. 10 remote stores must spread across multiple days (max 4/day), never all on day 1
+    const tenRemotes = Array.from({ length: 10 }, (_, idx) => ({
+        storeCode: `DEMO-REM-${idx + 1}`, chain: 'MM', storeName: `MM Remota ${idx + 1}`,
+        region: 'East', cluster: 'Alicante', owner: 'TL1', reason: 'Validar contexto',
+        status: 'Validar con tienda', supportType: 'remote',
+        latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true
+    }));
+    const remRoute = engine.buildWeeklyRouteProposal({ inboxRows: tenRemotes, todayDate: today, maxRemotePerDay: 4, agendaConnected: true });
+    const remByDay = remRoute.drafts.reduce((acc, d) => { acc[d.suggestedDate] = (acc[d.suggestedDate] || 0) + 1; return acc; }, {});
+    assert.ok(Object.keys(remByDay).length >= 3, '10 remote stops must spread across at least 3 days');
+    assert.ok(Object.values(remByDay).every(c => c <= 4), 'No day may exceed 4 remote stops');
+
+    // 2. Alicante vs Valencia (166 km) must go on different days; two Alicante stores share the same day
+    const distRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [
+            { storeCode: 'DEMO-ALC-1', chain: 'MM', storeName: 'Media Alicante', region: 'East', cluster: 'Alicante', owner: 'TL1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true },
+            { storeCode: 'DEMO-VLC-1', chain: 'MM', storeName: 'Media Valencia', region: 'East', cluster: 'Valencia', owner: 'TL1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true },
+            { storeCode: 'DEMO-ALC-2', chain: 'ECI', storeName: 'ECI Alicante', region: 'East', cluster: 'Alicante', owner: 'TL1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true }
+        ],
+        trainerProfiles: { TL1: { avgOnsiteVisitMin: 90, avgRemoteSessionMin: 30, avgDailyCapacityMin: 240, avgStoresPerDay: 2, homeProvince: 'Alicante', sampleReports: 12 } },
+        todayDate: today,
+        agendaConnected: true
+    });
+    const dAlc1 = distRoute.drafts.find(d => d.storeCode === 'DEMO-ALC-1');
+    const dVlc1 = distRoute.drafts.find(d => d.storeCode === 'DEMO-VLC-1');
+    const dAlc2 = distRoute.drafts.find(d => d.storeCode === 'DEMO-ALC-2');
+    assert.equal(dAlc1.suggestedDate, dAlc2.suggestedDate, 'Same-city Alicante stores should group on same day');
+    assert.notEqual(dAlc1.suggestedDate, dVlc1.suggestedDate, 'Alicante and Valencia (166 km) must be on separate days');
+    assert.equal(dAlc1.durationMin, 90, 'Must use trainer real avgOnsiteVisitMin from reports');
+    assert.equal(dAlc2.travelMinutes, 20, 'Intra-city travel must be ~20 min');
+
+    // 3. Island separation (Gran Canaria vs Tenerife)
+    const islRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [
+            { storeCode: 'DEMO-GC-1', chain: 'MM', storeName: 'MM Las Palmas', region: 'Canary Islands', cluster: 'Canarias', owner: 'TS1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true },
+            { storeCode: 'DEMO-TF-1', chain: 'ECI', storeName: 'ECI Santa Cruz de Tenerife', region: 'Canary Islands', cluster: 'Canarias', owner: 'TS1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true }
+        ],
+        todayDate: today,
+        agendaConnected: true
+    });
+    assert.notEqual(islRoute.drafts[0].suggestedDate, islRoute.drafts[1].suggestedDate, 'Different islands must never share the same day');
+
+    // 4. Unknown location keeps travelMinutes === null
+    const unkRoute = engine.buildWeeklyRouteProposal({
+        inboxRows: [{ storeCode: 'DEMO-UNK-1', chain: 'MM', storeName: 'Tienda Piloto X', region: 'Zona Z', cluster: 'Zona Z', owner: 'TM1', reason: 'Demo', status: 'Acción formativa', supportType: 'visit', latestIsoYear: 2026, latestIsoWeek: 51, latestDaysReported: 7, cutConfirmed: true }],
+        todayDate: today,
+        agendaConnected: true
+    });
+    assert.equal(unkRoute.drafts[0].travelMinutes, null, 'Unknown location must not invent travel minutes');
+
+    // 5. Code.gs & Stores.js wiring
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
+    assert.ok(codeGs.includes('trainerProfiles: outTrainerProfiles') && codeGs.includes('provinceOwners: outProvinceOwners'), 'Code.gs must return trainerProfiles and provinceOwners');
+    assert.ok(storesCode.includes('trainerProfiles: siState.trainerProfiles') && storesCode.includes('Desplazamiento (min)'), 'Stores.js must pass trainerProfiles and export travel columns');
 });

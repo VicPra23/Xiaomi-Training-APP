@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbwhas5Xos-9J_6bdcvbT5Tqj2NuzloAcEMsoXX-EOYtwz-lMf_sZe5epxw2ixsgnN6kkg/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxuvpK6IWqoYsYaw0KS9w1vPHef1aD2iZsRglif5ZETpCfA2Lm9Nr1Kk_Ee0HiRwh4lDw/exec";
 
 
 // Sistema de Caché de Metadatos para Optimización (V1.1)
@@ -201,7 +201,7 @@ function handleAuthFailure(result) {
 }
 
 const CONFIG = {
-    VERSION: "56.0"
+    VERSION: "56.1"
 };
 
 const api = {

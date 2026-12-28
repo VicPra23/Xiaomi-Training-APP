@@ -1,6 +1,12 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 56.0
+Versión revisada: 56.1
 Fecha: 28/12/2026
+
+VERSIÓN 56.1
+- Planificación realista por distancias, territorios y tiempos reales de reportes (`backend/Code.gs`, `src/services/storeInsightEngine.js`, `src/views/Stores.js`):
+  * Extracción automática en `getStoreInsightState` de `trainerProfiles` y `provinceOwners` desde las últimas 1.500 filas de `DATOS` (duración media presencial, remota, viaje, cupo diario y provincia base de cada formador, respetando RBAC).
+  * Reparto multidía tanto para formaciones remotas (máx. 4/día y respetando cupo diario) como para visitas presenciales (corredores compatibles en distancia/tiempo, separación obligatoria entre islas y sin inventar minutos si falta ubicación).
+  * Vista de rutas agrupada por Zona y por Día con carga horaria, km estimados y nuevas columnas de distancia/duración en la exportación CSV.
 
 VERSIÓN 56.0
 - Nueva pestaña dedicada **Tiendas** (`#tiendas`, `src/views/Stores.js`) separada de **Resumen** (`#dashboard`, `src/views/Dashboard.js`):
