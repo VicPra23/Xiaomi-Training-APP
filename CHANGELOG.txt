@@ -1,6 +1,17 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 56.1
+Versión revisada: 56.3
 Fecha: 28/12/2026
+
+VERSIÓN 56.3
+- Compensación automática de festivos en sábado (`backend/Code.gs`):
+  * Añadidos `_isExcludedFromSaturdayHolidayExtra`, `_processSaturdayHolidayExtras` y `runSaturdayHolidayExtraCheck` (trigger automático todos los sábados a las 08:30 en `setupAllTriggers`, más comprobación de respaldo idempotente al abrir Vacaciones/Admin).
+  * Cuando un festivo del usuario cae en sábado, suma automáticamente `+1` día en `DIAS EXTRAS` y envía un mensaje en `MENSAJES` informando del día extra generado por festivo no disfrutado.
+  * Excluidos únicamente `Training Coordinator` (Victor) y `Training Manager` (Javier Rubio), manteniendo incluidos a `TL` (`Francisco Javier`), `TM`, `TS`, `TN`, `TB` y `Training Creator` (`David`).
+  * Corregido `_buildFestivosMapByUser` para fusionar festivos de un mismo usuario entre `FESTIVOS` y pestañas ocultas `FESTIVOS YYYY` sin sobrescribirlas.
+
+VERSIÓN 56.2
+- Soporte multi-año para `FESTIVOS` y pestañas ocultas `FESTIVOS YYYY` (`backend/Code.gs`):
+  * Añadidos `_getAllFestivosRows` y `_getAllFestivosRowsFromSs` para leer simultáneamente `FESTIVOS` y pestañas históricas ocultas como `FESTIVOS 2026` en `getAdminData`, `_runVacationRollover`, `getVacationData`, `getWeekly` y `adminProcessSelection` (sin `break` prematuro y con deduplicación), protegiendo tanto enero de 2027 como el cierre del 1 de febrero.
 
 VERSIÓN 56.1
 - Planificación realista por distancias, territorios y tiempos reales de reportes (`backend/Code.gs`, `src/services/storeInsightEngine.js`, `src/views/Stores.js`):

@@ -21,8 +21,9 @@ const CONFIG = {
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
   CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
   CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
-  VERSION: "V56.1",
-  ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
+  VERSION: "V56.3",
+  ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"],
+  SATURDAY_HOLIDAY_EXCLUDED_USERS: ["Training Coordinator", "Training Manager"]
 };
 
 function _isAdminUser(user) {
@@ -430,15 +431,84 @@ function getMaterialsCatalog() {
 }
 
 // --- ADMIN FEATURES ---
+function _getAllFestivosRowsFromSs(ss) {
+  if (!ss) return [];
+  const sheets = ss.getSheets();
+  const primary = [];
+  const archived = [];
+  sheets.forEach(function(sh) {
+    const name = sh.getName();
+    if (name === CONFIG.FESTIVOS_SHEET_NAME) primary.push(sh);
+    else if (/^FESTIVOS\s+\d{4}$/i.test(name)) archived.push(sh);
+  });
+  archived.sort(function(a, b) { return b.getName().localeCompare(a.getName()); });
+  const ordered = primary.concat(archived);
+  let header = null;
+  const rows = [];
+  ordered.forEach(function(sh) {
+    const vals = sh.getDataRange().getValues();
+    if (!vals || vals.length === 0) return;
+    if (!header) header = vals[0];
+    for (let i = 1; i < vals.length; i++) {
+      if (vals[i] && vals[i][0]) rows.push(vals[i]);
+    }
+  });
+  return header ? [header].concat(rows) : [];
+}
+
+function _getAllFestivosRows(ssId, forceRefresh = false) {
+  const cache = CacheService.getScriptCache();
+  let tabNames = null;
+  if (!forceRefresh) {
+    try {
+      const rawTabs = cache.get("FESTIVOS_TABS_V1");
+      if (rawTabs) {
+        const parsed = JSON.parse(rawTabs);
+        if (Array.isArray(parsed) && parsed.length > 0) tabNames = parsed;
+      }
+    } catch (e) {}
+  }
+  if (!tabNames) {
+    try {
+      const ss = SpreadsheetApp.openById(ssId);
+      const primary = [];
+      const archived = [];
+      ss.getSheets().forEach(function(sh) {
+        const name = sh.getName();
+        if (name === CONFIG.FESTIVOS_SHEET_NAME) primary.push(name);
+        else if (/^FESTIVOS\s+\d{4}$/i.test(name)) archived.push(name);
+      });
+      archived.sort(function(a, b) { return b.localeCompare(a); });
+      tabNames = primary.concat(archived);
+      if (tabNames.length > 0) {
+        try { cache.put("FESTIVOS_TABS_V1", JSON.stringify(tabNames), 600); } catch (ce) {}
+      }
+    } catch (e) {}
+  }
+  if (!tabNames || tabNames.length === 0) tabNames = [CONFIG.FESTIVOS_SHEET_NAME];
+  let header = null;
+  const rows = [];
+  tabNames.forEach(function(tName) {
+    const vals = _getValuesCached(ssId, tName, forceRefresh);
+    if (!vals || vals.length === 0) return;
+    if (!header) header = vals[0];
+    for (let i = 1; i < vals.length; i++) {
+      if (vals[i] && vals[i][0]) rows.push(vals[i]);
+    }
+  });
+  return header ? [header].concat(rows) : [];
+}
+
 function getAdminData(forceRefresh = false) {
   try {
     try { _ensureVacationPeriodRollover(); } catch (rollErr) {}
+    try { _processSaturdayHolidayExtras(new Date(), false); } catch (satErr) {}
     const activePeriodYear = _getCurrentVacationPeriodStartYear(new Date());
     const activeStartIso = activePeriodYear + "-02-01";
     const nextStartIso = (activePeriodYear + 1) + "-02-01";
     const dU = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.USUARIOS_SHEET_NAME, forceRefresh);
     const dE = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.DIAS_EXTRAS_SHEET_NAME, forceRefresh);
-    const dF = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME, forceRefresh);
+    const dF = _getAllFestivosRows(CONFIG.USUARIOS_SS_ID, forceRefresh);
     const extraMap = {}; 
     for(let i=1; i<dE.length; i++) {
        if (!dE[i][0]) continue;
@@ -456,8 +526,10 @@ function getAdminData(forceRefresh = false) {
         const dO = parseDateStable(dF[i][col]);
         if (dO) {
           const dStr = dO.getFullYear() + "-" + ("0" + (dO.getMonth() + 1)).slice(-2) + "-" + ("0" + dO.getDate()).slice(-2);
-          festivosByUser[uKey].push(dStr);
-          festivosSetByUser[uKey].add(dStr);
+          if (!festivosSetByUser[uKey].has(dStr)) {
+            festivosByUser[uKey].push(dStr);
+            festivosSetByUser[uKey].add(dStr);
+          }
         }
       }
     }
@@ -701,7 +773,7 @@ function _buildFestivosMapByUser(dF) {
   for (let i = 1; i < dF.length; i++) {
     const uRaw = dF[i][0] ? dF[i][0].toString().trim().toLowerCase() : "";
     if (!uRaw) continue;
-    const set = new Set();
+    const set = festivosByUser[uRaw] || new Set();
     for (let col = 3; col < dF[i].length; col++) {
       const dO = parseDateStable(dF[i][col]);
       if (dO) {
@@ -712,6 +784,178 @@ function _buildFestivosMapByUser(dF) {
     festivosByUser[uRaw] = set;
   }
   return festivosByUser;
+}
+
+function _normalizePersonToken(val) {
+  return String(val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function _isExcludedFromSaturdayHolidayExtra(userId, userName, email) {
+  const userIdNorm = _normalizePersonToken(userId);
+  const userNameNorm = _normalizePersonToken(userName);
+  const emailNorm = _normalizePersonToken(email);
+  const excludedIds = (CONFIG.SATURDAY_HOLIDAY_EXCLUDED_USERS || []).map(_normalizePersonToken);
+  if (userIdNorm && excludedIds.indexOf(userIdNorm) !== -1) return true;
+  if (userNameNorm === "victor" || userNameNorm === "javier" || userNameNorm === "javier rubio") return true;
+  if (emailNorm === "victorprado@salesland.net" || emailNorm === "javierr@xiaomi.com") return true;
+  return false;
+}
+
+function _processSaturdayHolidayExtras(refDate, skipLock = false) {
+  const d = refDate ? new Date(refDate) : new Date();
+  if (isNaN(d.getTime())) return { status: "skipped", reason: "invalid_date" };
+  const tz = (typeof Session !== "undefined" && Session && Session.getScriptTimeZone)
+    ? (Session.getScriptTimeZone() || "Europe/Madrid")
+    : "Europe/Madrid";
+  let isoDow = "";
+  try {
+    isoDow = Utilities.formatDate(d, tz, "u");
+  } catch (fmtErr) {}
+  const isSaturday = /^[1-7]$/.test(isoDow) ? (isoDow === "6") : (d.getDay() === 6);
+  if (!isSaturday) {
+    return { status: "skipped", reason: "not_saturday" };
+  }
+
+  const todayIso = Utilities.formatDate(d, tz, "yyyy-MM-dd");
+  const todayLabel = Utilities.formatDate(d, tz, "dd/MM/yyyy");
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty("SATURDAY_HOLIDAY_LAST_DONE_DATE") === todayIso) {
+    return { status: "skipped", reason: "already_checked_today", date: todayIso };
+  }
+
+  let lock = null;
+  let locked = false;
+  if (!skipLock) {
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    locked = true;
+  }
+
+  const notifications = [];
+  const grantedUsers = [];
+  try {
+    if (props.getProperty("SATURDAY_HOLIDAY_LAST_DONE_DATE") === todayIso) {
+      return { status: "skipped", reason: "already_checked_today", date: todayIso };
+    }
+
+    let grantedMap = {};
+    const rawGranted = props.getProperty("SATURDAY_HOLIDAY_GRANTED_V1");
+    if (rawGranted) {
+      try {
+        const parsed = JSON.parse(rawGranted);
+        if (parsed && typeof parsed === "object") grantedMap = parsed;
+      } catch (parseErr) {}
+    }
+
+    const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
+    const sU = ss.getSheetByName(CONFIG.USUARIOS_SHEET_NAME);
+    const dU = sU ? sU.getDataRange().getValues() : [];
+    const dF = _getAllFestivosRowsFromSs(ss);
+    const festivosByUser = _buildFestivosMapByUser(dF);
+
+    let sE = ss.getSheetByName(CONFIG.DIAS_EXTRAS_SHEET_NAME);
+    const dE = sE ? sE.getDataRange().getValues() : [];
+    const extraRows = (dE && dE.length > 0)
+      ? dE.map(function(row) {
+          return [row && row[0] !== undefined ? row[0] : "", row && row[1] !== undefined ? row[1] : ""];
+        })
+      : [["Usuario", "Días Extras"]];
+    const extraStart = (dE && dE.length > 0) ? _getExtraDaysStartIndex(dE) : 1;
+    const extraRowIndexByUser = {};
+    for (let i = extraStart; i < extraRows.length; i++) {
+      const k = String(extraRows[i][0] || "").trim().toLowerCase();
+      if (k && extraRowIndexByUser[k] === undefined) {
+        extraRowIndexByUser[k] = i;
+      }
+    }
+
+    let extraChanged = false;
+    const nowIso = new Date().toISOString();
+    for (let i = 1; i < dU.length; i++) {
+      const row = dU[i] || [];
+      const userId = String(row[0] || "").trim();
+      if (!userId) continue;
+      const userName = String(row[1] || "").trim();
+      const userEmail = String(row[4] || "").trim();
+      const activeFlag = _normalizePersonToken(row[5]);
+      if (activeFlag === "no" || activeFlag === "false" || activeFlag === "inactivo") continue;
+      if (_isExcludedFromSaturdayHolidayExtra(userId, userName, userEmail)) continue;
+
+      const uKey = userId.toLowerCase();
+      const userFestivos = festivosByUser[uKey];
+      if (!userFestivos || !userFestivos.has(todayIso)) continue;
+
+      const grantKey = uKey + "|" + todayIso;
+      if (grantedMap[grantKey]) continue;
+
+      if (extraRowIndexByUser[uKey] !== undefined) {
+        const idx = extraRowIndexByUser[uKey];
+        extraRows[idx][1] = (parseFloat(extraRows[idx][1]) || 0) + 1;
+      } else {
+        extraRowIndexByUser[uKey] = extraRows.length;
+        extraRows.push([userId, 1]);
+      }
+
+      extraChanged = true;
+      grantedMap[grantKey] = nowIso;
+      grantedUsers.push(userId);
+      notifications.push({
+        user: userId,
+        text: "Se ha generado 1 día extra automáticamente por festivo no disfrutado (" + todayLabel + "). Ya está sumado a tu saldo de días extras."
+      });
+    }
+
+    if (extraChanged) {
+      if (!sE) sE = ss.insertSheet(CONFIG.DIAS_EXTRAS_SHEET_NAME);
+      sE.getRange(1, 1, extraRows.length, 2).setValues(extraRows);
+      _invalidateCache(CONFIG.USUARIOS_SS_ID, CONFIG.DIAS_EXTRAS_SHEET_NAME);
+    }
+
+    const grantedKeys = Object.keys(grantedMap);
+    if (grantedKeys.length > 250) {
+      grantedKeys.sort(function(a, b) {
+        return String(grantedMap[a] || "").localeCompare(String(grantedMap[b] || ""));
+      });
+      const pruned = {};
+      grantedKeys.slice(grantedKeys.length - 200).forEach(function(k) {
+        pruned[k] = grantedMap[k];
+      });
+      grantedMap = pruned;
+    }
+
+    props.setProperty("SATURDAY_HOLIDAY_GRANTED_V1", JSON.stringify(grantedMap));
+    props.setProperty("SATURDAY_HOLIDAY_LAST_DONE_DATE", todayIso);
+  } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
+
+  try {
+    if (notifications.length > 0) {
+      const baseTs = Date.now();
+      const notifRows = notifications.map(function(item, idx) {
+        return [baseTs + (idx * 10) + Math.floor(Math.random() * 10), new Date(), item.user, "System", item.text, "FALSE"];
+      });
+      _appendMessagesBatch(notifRows);
+    }
+  } catch (notifErr) {}
+
+  return {
+    status: "success",
+    date: todayIso,
+    grantedUsers: grantedUsers,
+    count: grantedUsers.length
+  };
+}
+
+function runSaturdayHolidayExtraCheck() {
+  return _processSaturdayHolidayExtras(new Date(), false);
 }
 
 function _initVacationRolloverStateIfNeeded() {
@@ -783,12 +1027,11 @@ function runVacationPeriodRollover(targetPeriodStartYear, force = false, skipLoc
     const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
     const sU = ss.getSheetByName(CONFIG.USUARIOS_SHEET_NAME);
     let sE = ss.getSheetByName(CONFIG.DIAS_EXTRAS_SHEET_NAME);
-    const sF = ss.getSheetByName(CONFIG.FESTIVOS_SHEET_NAME);
     let sV = ss.getSheetByName(CONFIG.VACACIONES_SHEET_NAME);
 
     const dU = sU ? sU.getDataRange().getValues() : [];
     const dE = sE ? sE.getDataRange().getValues() : [];
-    const dF = sF ? sF.getDataRange().getValues() : [];
+    const dF = _getAllFestivosRowsFromSs(ss);
     const dV = sV ? sV.getDataRange().getValues() : [];
 
     const usersList = [];
@@ -963,6 +1206,7 @@ function getVacationData(user, forceRefresh = false, skipLock = false) {
   if (!user) return { status: "error", message: "Usuario no especificado" };
   try {
   try { _ensureVacationPeriodRollover(skipLock); } catch (rollErr) {}
+  try { _processSaturdayHolidayExtras(new Date(), skipLock); } catch (satErr) {}
   const activePeriodYear = _getCurrentVacationPeriodStartYear(new Date());
   const activeStartIso = activePeriodYear + "-02-01";
   const nextStartIso = (activePeriodYear + 1) + "-02-01";
@@ -976,18 +1220,21 @@ function getVacationData(user, forceRefresh = false, skipLock = false) {
     }
   }
 
-  const dF = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME, forceRefresh);
+  const dF = _getAllFestivosRows(CONFIG.USUARIOS_SS_ID, forceRefresh);
+  const festivosSeenSet = new Set();
   for (let i = 1; i < dF.length; i++) {
-    if (dF[i][0].toString().trim().toLowerCase() === user.trim().toLowerCase()) {
-      userSede = (dF[i][2] || "Genérica").toString();
+    if (dF[i][0] && dF[i][0].toString().trim().toLowerCase() === user.trim().toLowerCase()) {
+      if (userSede === "Genérica" && dF[i][2]) userSede = dF[i][2].toString();
       for (let col = 3; col < dF[i].length; col++) {
         const dO = parseDateStable(dF[i][col]);
         if (dO) {
           const dStr = dO.getFullYear() + "-" + ("0" + (dO.getMonth() + 1)).slice(-2) + "-" + ("0" + dO.getDate()).slice(-2);
-          festivos.push(dStr);
+          if (!festivosSeenSet.has(dStr)) {
+            festivos.push(dStr);
+            festivosSeenSet.add(dStr);
+          }
         }
       }
-      break;
     }
   }
 
@@ -2203,7 +2450,7 @@ function getWeeklySchedule(p) {
     const start = p.start, end = p.end;
     const dPlan = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.PLANIFICACION_SHEET_NAME);
     const dVacas = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.VACACIONES_SHEET_NAME);
-    const dFest = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME);
+    const dFest = _getAllFestivosRows(CONFIG.USUARIOS_SS_ID);
     const users = getUsersList().data || [];
 
     const scheduleByDay = {};
@@ -2236,7 +2483,7 @@ function getWeeklySchedule(p) {
                 if (dO) {
                     const fStr = dO.getFullYear() + "-" + ("0" + (dO.getMonth() + 1)).slice(-2) + "-" + ("0" + dO.getDate()).slice(-2);
                     if (fStr >= start && fStr <= end) {
-                        normalizedBlocks[uKey].festivos.push(fStr);
+                        if (normalizedBlocks[uKey].festivos.indexOf(fStr) === -1) normalizedBlocks[uKey].festivos.push(fStr);
                         normalizedBlocks[uKey][fStr] = "FESTIVO";
                     }
                 }
@@ -2277,7 +2524,7 @@ function adminProcessSelection(req) {
       const datesToRemove = req.dates; 
       const toISO = (dateObj) => dateObj.getFullYear() + "-" + String(dateObj.getMonth() + 1).padStart(2, '0') + "-" + String(dateObj.getDate()).padStart(2, '0');
 
-      const dF = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME);
+      const dF = _getAllFestivosRows(CONFIG.USUARIOS_SS_ID);
       const userFestivos = new Set();
       for (let f = 1; f < dF.length; f++) {
         if (dF[f][0] && dF[f][0].toString().trim().toLowerCase() === userNorm) {
@@ -2285,7 +2532,6 @@ function adminProcessSelection(req) {
             const dO = parseDateStable(dF[f][col]);
             if (dO) userFestivos.add(toISO(dO));
           }
-          break;
         }
       }
 
@@ -2400,7 +2646,7 @@ function adminProcessSelection(req) {
       });
       
       const toISO = (dateObj) => dateObj.getFullYear() + "-" + String(dateObj.getMonth() + 1).padStart(2, '0') + "-" + String(dateObj.getDate()).padStart(2, '0');
-      const dF = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME);
+      const dF = _getAllFestivosRows(CONFIG.USUARIOS_SS_ID);
       const userFestivos = new Set();
       for (let f = 1; f < dF.length; f++) {
         if (dF[f][0] && dF[f][0].toString().trim().toLowerCase() === userNorm) {
@@ -2408,7 +2654,6 @@ function adminProcessSelection(req) {
             const dO = parseDateStable(dF[f][col]);
             if (dO) userFestivos.add(toISO(dO));
           }
-          break;
         }
       }
 
@@ -2545,7 +2790,7 @@ function onManualSheetChange(e) {
 // --- AUTOMATED PDF REPORTS ---
 function setupAllTriggers() {
   const triggers = ScriptApp.getProjectTriggers();
-  ["runWeekly", "runMonthly", "runQuarterly", "runAnnual", "generateWeeklyPDFReport", "runAnnualVacationRollover", "runFridayRouteSync"].forEach(fn => {
+  ["runWeekly", "runMonthly", "runQuarterly", "runAnnual", "generateWeeklyPDFReport", "runAnnualVacationRollover", "runFridayRouteSync", "runSaturdayHolidayExtraCheck"].forEach(fn => {
     triggers.forEach(t => { if (t.getHandlerFunction() === fn) ScriptApp.deleteTrigger(t); });
   });
 
@@ -2559,6 +2804,12 @@ function setupAllTriggers() {
   ScriptApp.newTrigger("runFridayRouteSync")
     .timeBased()
     .onWeekDay(ScriptApp.WeekDay.FRIDAY)
+    .atHour(8).nearMinute(30).create();
+
+  // Saturday holiday extra day check: Saturdays at 08:30
+  ScriptApp.newTrigger("runSaturdayHolidayExtraCheck")
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.SATURDAY)
     .atHour(8).nearMinute(30).create();
 
   // Monthly: 1st of every month at 08:30

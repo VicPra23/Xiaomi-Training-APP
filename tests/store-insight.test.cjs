@@ -670,3 +670,222 @@ test('V56.1: distributes remote and physical stops across days using real report
     assert.ok(codeGs.includes('trainerProfiles: outTrainerProfiles') && codeGs.includes('provinceOwners: outProvinceOwners'), 'Code.gs must return trainerProfiles and provinceOwners');
     assert.ok(storesCode.includes('trainerProfiles: siState.trainerProfiles') && storesCode.includes('Desplazamiento (min)'), 'Stores.js must pass trainerProfiles and export travel columns');
 });
+
+test('V56.2: Code.gs merges FESTIVOS with hidden FESTIVOS YYYY tabs without breaking rollover or Jan 2027', () => {
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+    assert.doesNotThrow(() => new Function(codeGs), 'backend/Code.gs must parse cleanly');
+    assert.ok(codeGs.includes('function _getAllFestivosRows('), 'Must define _getAllFestivosRows');
+    assert.ok(codeGs.includes('function _getAllFestivosRowsFromSs('), 'Must define _getAllFestivosRowsFromSs');
+    assert.ok(codeGs.includes('/^FESTIVOS\\s+\\d{4}$/i'), 'Must match hidden FESTIVOS YYYY sheets');
+    assert.ok(codeGs.includes('_getAllFestivosRowsFromSs(ss)'), '_runVacationRollover must read all FESTIVOS tabs');
+    const getAllCalls = (codeGs.match(/_getAllFestivosRows\(/g) || []).length;
+    assert.ok(getAllCalls >= 5, 'All cached holiday readers (Admin, VacationData, Weekly, AdminProcessSelection) must use _getAllFestivosRows');
+});
+
+test('V56.3: Saturday holiday auto-grants +1 extra day and notifies everyone except Victor and Javier Rubio', () => {
+    const vm = require('vm');
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+
+    const sheetsData = {
+        USUARIOS: [
+            ['Usuario', 'Nombre', 'Sede', 'Pass', 'Email', 'Activo', 'Base'],
+            ['TM', 'Tomás', 'Madrid', 'x', 'tomasrubiolo@salesland.net', 'Sí', 23],
+            ['TS', 'Fabio', 'Málaga', 'x', 'fabiogarcia@salesland.net', 'Sí', 23],
+            ['TN', 'Hamza', 'Gijón', 'x', 'hamzagaya@salesland.net', 'Sí', 23],
+            ['TB', 'Carles', 'Barcelona', 'x', 'carleshinojosa@salesland.net', 'Sí', 23],
+            ['TL', 'Francisco Javier', 'Alicante', 'x', 'franciscocerezo@salesland.net', 'Sí', 23],
+            ['Training Creator', 'David', 'Sevilla', 'x', 'davidotero@salesland.net', 'Sí', 23],
+            ['Training Coordinator', 'Victor', 'Madrid', 'x', 'victorprado@salesland.net', 'Sí', 23],
+            ['Training Manager', 'Javier', 'Madrid', 'x', 'javierr@xiaomi.com', 'Sí', 23]
+        ],
+        FESTIVOS: [
+            ['Usuario', 'Nombre', 'Sede', 'F1'],
+            ['TM', 'Tomás', 'Madrid', '2027-05-01'],
+            ['TS', 'Fabio', 'Málaga', '2027-05-01'],
+            ['TN', 'Hamza', 'Gijón', '2027-05-01'],
+            ['TB', 'Carles', 'Barcelona', '2027-05-01'],
+            ['TL', 'Francisco Javier', 'Alicante', '2027-05-01'],
+            ['Training Creator', 'David', 'Sevilla', '2027-05-01'],
+            ['Training Coordinator', 'Victor', 'Madrid', '2027-05-01'],
+            ['Training Manager', 'Javier', 'Madrid', '2027-05-01']
+        ],
+        'FESTIVOS 2026': [
+            ['Usuario', 'Nombre', 'Sede', 'F1'],
+            ['TM', 'Tomás', 'Madrid', '2026-12-25']
+        ],
+        'DIAS EXTRAS': [
+            ['Usuarios', 'Días libres'],
+            ['TM', 2],
+            ['TL', 1],
+            ['Training Coordinator', 5],
+            ['Training Manager', 3]
+        ],
+        MENSAJES: [
+            ['ID', 'Date', 'ToUser', 'FromUser', 'Text', 'Read']
+        ]
+    };
+
+    const makeSheet = (name) => ({
+        getName: () => name,
+        getLastRow: () => sheetsData[name].length,
+        getDataRange: () => ({
+            getValues: () => sheetsData[name].map(r => r.slice())
+        }),
+        getRange: (r, c, numRows, numCols) => ({
+            setValues: (vals) => {
+                while (sheetsData[name].length < r - 1 + numRows) sheetsData[name].push([]);
+                for (let i = 0; i < numRows; i++) {
+                    for (let j = 0; j < numCols; j++) {
+                        sheetsData[name][r - 1 + i][c - 1 + j] = vals[i][j];
+                    }
+                }
+            }
+        }),
+        appendRow: (row) => {
+            sheetsData[name].push(row.slice());
+        }
+    });
+
+    const propsStore = {};
+    const cacheStore = {};
+    const createdTriggers = [];
+
+    const sandbox = {
+        console,
+        Date,
+        Math,
+        JSON,
+        Set,
+        Map,
+        Object,
+        Array,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Error,
+        Session: {
+            getScriptTimeZone: () => 'Europe/Madrid'
+        },
+        Utilities: {
+            formatDate: (d, tz, fmt) => {
+                const dt = new Date(d);
+                const y = dt.getUTCFullYear();
+                const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+                const day = String(dt.getUTCDate()).padStart(2, '0');
+                if (fmt === 'u') {
+                    const dow = dt.getUTCDay();
+                    return String(dow === 0 ? 7 : dow);
+                }
+                if (fmt === 'yyyy-MM-dd') return `${y}-${m}-${day}`;
+                if (fmt === 'dd/MM/yyyy') return `${day}/${m}/${y}`;
+                return `${y}-${m}-${day}`;
+            },
+            computeDigest: () => [1, 2, 3, 4],
+            DigestAlgorithm: { SHA_256: 'SHA_256' }
+        },
+        PropertiesService: {
+            getScriptProperties: () => ({
+                getProperty: (k) => (Object.prototype.hasOwnProperty.call(propsStore, k) ? propsStore[k] : null),
+                setProperty: (k, v) => { propsStore[k] = String(v); },
+                getProperties: () => ({ ...propsStore }),
+                deleteProperty: (k) => { delete propsStore[k]; }
+            })
+        },
+        CacheService: {
+            getScriptCache: () => ({
+                get: (k) => (Object.prototype.hasOwnProperty.call(cacheStore, k) ? cacheStore[k] : null),
+                put: (k, v) => { cacheStore[k] = v; },
+                removeAll: (keys) => { keys.forEach(k => delete cacheStore[k]); }
+            })
+        },
+        LockService: {
+            getScriptLock: () => ({
+                waitLock: () => true,
+                releaseLock: () => {}
+            })
+        },
+        SpreadsheetApp: {
+            openById: () => ({
+                getSheets: () => Object.keys(sheetsData).map(makeSheet),
+                getSheetByName: (n) => (sheetsData[n] ? makeSheet(n) : null),
+                insertSheet: (n) => { sheetsData[n] = []; return makeSheet(n); }
+            }),
+            flush: () => {}
+        },
+        ScriptApp: {
+            WeekDay: { MONDAY: 'MONDAY', FRIDAY: 'FRIDAY', SATURDAY: 'SATURDAY' },
+            getProjectTriggers: () => [],
+            deleteTrigger: () => {},
+            newTrigger: (fn) => {
+                const builder = {
+                    timeBased: () => builder,
+                    onWeekDay: (wd) => { builder._wd = wd; return builder; },
+                    onMonthDay: (md) => { builder._md = md; return builder; },
+                    atHour: (h) => { builder._h = h; return builder; },
+                    nearMinute: (m) => { builder._m = m; return builder; },
+                    create: () => { createdTriggers.push({ fn, wd: builder._wd, md: builder._md, h: builder._h, m: builder._m }); }
+                };
+                return builder;
+            }
+        }
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(codeGs, sandbox);
+
+    // 1. Multi-tab holiday merge in _buildFestivosMapByUser
+    const mergedFestivos = sandbox._buildFestivosMapByUser([
+        ['Usuario', 'Nombre', 'Sede', 'F1'],
+        ['TM', 'Tomás', 'Madrid', '2027-05-01'],
+        ['TM', 'Tomás', 'Madrid', '2026-12-25']
+    ]);
+    assert.ok(mergedFestivos['tm'].has('2027-05-01') && mergedFestivos['tm'].has('2026-12-25'), 'Must merge FESTIVOS and hidden FESTIVOS YYYY without overwriting');
+
+    // 2. Exclusion helper: Victor & Javier Rubio excluded; TL (Francisco Javier) included
+    assert.strictEqual(sandbox._isExcludedFromSaturdayHolidayExtra('Training Coordinator', 'Victor', 'victorprado@salesland.net'), true);
+    assert.strictEqual(sandbox._isExcludedFromSaturdayHolidayExtra('Training Manager', 'Javier', 'javierr@xiaomi.com'), true);
+    assert.strictEqual(sandbox._isExcludedFromSaturdayHolidayExtra('TL', 'Francisco Javier', 'franciscocerezo@salesland.net'), false);
+    assert.strictEqual(sandbox._isExcludedFromSaturdayHolidayExtra('TM', 'Tomás', 'tomasrubiolo@salesland.net'), false);
+    assert.strictEqual(sandbox._isExcludedFromSaturdayHolidayExtra('Training Creator', 'David', 'davidotero@salesland.net'), false);
+
+    // 3. Friday (2027-04-30) skips immediately
+    const fridayRes = sandbox._processSaturdayHolidayExtras(new Date('2027-04-30T10:00:00Z'), false);
+    assert.strictEqual(fridayRes.status, 'skipped');
+    assert.strictEqual(fridayRes.reason, 'not_saturday');
+
+    // 4. Saturday holiday (2027-05-01) grants +1 and sends message to all except Victor & Javier Rubio
+    const satRes = sandbox._processSaturdayHolidayExtras(new Date('2027-05-01T10:00:00Z'), false);
+    assert.strictEqual(satRes.status, 'success');
+    assert.deepStrictEqual(Array.from(satRes.grantedUsers), ['TM', 'TS', 'TN', 'TB', 'TL', 'Training Creator']);
+
+    const extraByUser = {};
+    sheetsData['DIAS EXTRAS'].slice(1).forEach(r => { extraByUser[r[0]] = r[1]; });
+    assert.strictEqual(extraByUser['TM'], 3);
+    assert.strictEqual(extraByUser['TL'], 2);
+    assert.strictEqual(extraByUser['TS'], 1);
+    assert.strictEqual(extraByUser['TN'], 1);
+    assert.strictEqual(extraByUser['TB'], 1);
+    assert.strictEqual(extraByUser['Training Creator'], 1);
+    assert.strictEqual(extraByUser['Training Coordinator'], 5, 'Victor must remain unchanged');
+    assert.strictEqual(extraByUser['Training Manager'], 3, 'Javier Rubio must remain unchanged');
+
+    const sentMsgs = sheetsData.MENSAJES.slice(1);
+    assert.strictEqual(sentMsgs.length, 6);
+    assert.ok(sentMsgs.every(m => m[4].includes('día extra') && m[4].includes('festivo no disfrutado') && m[4].includes('01/05/2027')));
+    assert.ok(!sentMsgs.some(m => m[2] === 'Training Coordinator' || m[2] === 'Training Manager'));
+
+    // 5. Idempotency: second run on same Saturday skips
+    const satSecondRes = sandbox._processSaturdayHolidayExtras(new Date('2027-05-01T16:00:00Z'), false);
+    assert.strictEqual(satSecondRes.status, 'skipped');
+    assert.strictEqual(satSecondRes.reason, 'already_checked_today');
+    assert.strictEqual(sheetsData.MENSAJES.slice(1).length, 6);
+
+    // 6. setupAllTriggers registers Saturday 08:30 trigger
+    sandbox.setupAllTriggers();
+    const satTrigger = createdTriggers.find(t => t.fn === 'runSaturdayHolidayExtraCheck');
+    assert.ok(satTrigger, 'setupAllTriggers must register runSaturdayHolidayExtraCheck');
+    assert.strictEqual(satTrigger.wd, 'SATURDAY');
+    assert.strictEqual(satTrigger.h, 8);
+    assert.strictEqual(satTrigger.m, 30);
+});
