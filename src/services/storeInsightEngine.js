@@ -20,6 +20,14 @@
         return String(raw).trim().toUpperCase();
     }
 
+    function normalizeChainCode(raw) {
+        const s = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        if (!s) return '';
+        if (s === 'MM' || s === 'MEDIAMARKT' || s === 'MEDIA MARKT') return 'MM';
+        if (s === 'ECI' || s === 'EL CORTE INGLES' || s === 'CORTE INGLES') return 'ECI';
+        return s;
+    }
+
     function normalizeCalendarMemberId(raw) {
         const s = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
         if (!s) return '';
@@ -263,13 +271,13 @@
             return { matched: true, storeCode: directCode, via: 'storeCode' };
         }
         const alias = String(record?.distribuidor || record?.storeName || '').trim().toLowerCase();
-        const chain = String(record?.chain || record?.cuenta || '').trim().toUpperCase();
+        const chain = normalizeChainCode(record?.chain || record?.cuenta || '');
         if (!alias || !Array.isArray(equivalenceTable)) {
             return { matched: false, storeCode: '', via: null, reason: 'AMBIGUOUS_OR_UNMAPPED' };
         }
         const match = equivalenceTable.find(e => {
             if (String(e.status || '').toLowerCase() !== 'approved') return false;
-            const eChain = String(e.chain || '').trim().toUpperCase();
+            const eChain = normalizeChainCode(e.chain || '');
             if (chain && eChain && eChain !== chain) return false;
             return String(e.appAlias || '').trim().toLowerCase() === alias || String(e.excelName || '').trim().toLowerCase() === alias;
         });
@@ -381,11 +389,13 @@
     }
 
     function computeExpectedTarget(weeklyTarget, chain, daysReported, hasComparableHistory) {
-        if (weeklyTarget === null || weeklyTarget === undefined || !Number.isFinite(Number(weeklyTarget))) {
+        const parsedTgt = parseNullableNumber(weeklyTarget);
+        if (parsedTgt === null) {
             return { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Sin objetivo' };
         }
-        const tgt = Number(weeklyTarget);
-        const rawDays = (daysReported === null || daysReported === undefined || daysReported === '') ? NaN : Number(daysReported);
+        const tgt = parsedTgt;
+        const parsedDays = parseNullableNumber(daysReported);
+        const rawDays = parsedDays === null ? NaN : parsedDays;
         if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 7) {
             return { expectedTarget: null, paceCalibrated: false, cutConfirmed: false, paceLabel: 'Corte sin confirmar' };
         }
@@ -393,7 +403,8 @@
         if (days >= 7) {
             return { expectedTarget: tgt, paceCalibrated: true, cutConfirmed: true, paceLabel: 'Semana completa (100%)' };
         }
-        const weights = CHAIN_DAILY_WEIGHTS[String(chain || '').trim().toUpperCase()];
+        const normChain = normalizeChainCode(chain);
+        const weights = CHAIN_DAILY_WEIGHTS[normChain];
         if (!hasComparableHistory || !weights) {
             return { expectedTarget: null, paceCalibrated: false, cutConfirmed: true, paceLabel: 'Ritmo no calibrado' };
         }
@@ -402,7 +413,7 @@
             expectedTarget: Math.round(tgt * share * 10) / 10,
             paceCalibrated: true,
             cutConfirmed: true,
-            paceLabel: `Ritmo ${String(chain).toUpperCase()} día ${days} (${Math.round(share * 100)}%)`
+            paceLabel: `Ritmo ${normChain} día ${days} (${Math.round(share * 100)}%)`
         };
     }
 
@@ -454,12 +465,19 @@
 
     function computeCommercialPriority(opts) {
         const isStockBlocked = Boolean(opts?.isStockBlocked);
-        const useFocus = opts?.expectedFocusTarget !== null && opts?.expectedFocusTarget !== undefined && (opts?.focusTarget ?? 0) > 0;
-        const exp = useFocus ? opts.expectedFocusTarget : opts?.expectedAllTarget;
-        const so = useFocus ? opts.focusSellOut : opts?.allSellOut;
-        const potential = Number(useFocus ? (opts?.focusTarget ?? opts?.allTarget ?? 0) : (opts?.allTarget ?? 0)) || 0;
-        const unitGap = (exp !== null && exp !== undefined && so !== null && so !== undefined)
-            ? Math.max(0, Math.round((Number(exp) - Number(so)) * 10) / 10)
+        const focusTgtNum = parseNullableNumber(opts?.focusTarget);
+        const allTgtNum = parseNullableNumber(opts?.allTarget);
+        const expFocusNum = parseNullableNumber(opts?.expectedFocusTarget);
+        const expAllNum = parseNullableNumber(opts?.expectedAllTarget);
+        const soFocusNum = parseNullableNumber(opts?.focusSellOut);
+        const soAllNum = parseNullableNumber(opts?.allSellOut);
+
+        const useFocus = expFocusNum !== null && (focusTgtNum ?? 0) > 0;
+        const exp = useFocus ? expFocusNum : expAllNum;
+        const so = useFocus ? soFocusNum : soAllNum;
+        const potential = (useFocus ? (focusTgtNum ?? allTgtNum ?? 0) : (allTgtNum ?? 0)) || 0;
+        const unitGap = (exp !== null && so !== null)
+            ? Math.max(0, Math.round((exp - so) * 10) / 10)
             : 0;
         const launchWeight = (useFocus && unitGap > 0) ? 1.35 : 1.0;
         const daysSince = opts?.daysSinceLastTraining;
@@ -532,7 +550,19 @@
     }
 
     function evaluateStoreInsights(opts) {
-        const snapshots = opts?.snapshots || [];
+        const snapshots = (opts?.snapshots || []).map(s => {
+            if (!s || typeof s !== 'object') return s;
+            const parsedDays = parseNullableNumber(s.daysReported);
+            return Object.assign({}, s, {
+                chain: normalizeChainCode(s.chain) || String(s.chain || '').trim().toUpperCase(),
+                isoYear: Number(s.isoYear),
+                isoWeek: Number(s.isoWeek),
+                gama: String(s.gama || 'ALL_MODELS').trim().toUpperCase(),
+                target: parseNullableNumber(s.target),
+                sellOut: parseNullableNumber(s.sellOut),
+                daysReported: (parsedDays !== null && parsedDays >= 1 && parsedDays <= 7) ? Math.round(parsedDays) : null
+            });
+        });
         const cases = opts?.cases || [];
         const classified = classifyTrainingRecords(opts?.completedReports || [], opts?.calendarEvents || []);
         const cfg = Object.assign({
@@ -1159,6 +1189,7 @@
         BLOCKED_SHEETS,
         FORMULA_ERRORS,
         normalizeStoreCode,
+        normalizeChainCode,
         normalizeCalendarMemberId,
         extractSpreadsheetId,
         isoWeekMondayUTC,

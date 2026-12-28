@@ -1,4 +1,4 @@
-const CACHE_NAME = 'xiaomi-trainer-v55.8';
+const CACHE_NAME = 'xiaomi-trainer-v56.0';
 
 
 const APP_SHELL = [
@@ -12,6 +12,7 @@ const APP_SHELL = [
   './src/services/photo-worker.js',
   './src/views/Login.js',
   './src/views/Dashboard.js',
+  './src/views/Stores.js',
   './src/views/ReportForm.js',
   './src/views/Vacations.js',
   './src/views/Materials.js',
@@ -70,18 +71,18 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Solo cachear estáticos del propio origen de la aplicación
+  // Solo cachear estáticos del propio origen respetando query strings de versión (?v=)
   const isCacheableStatic = url.origin === self.location.origin;
   if (isCacheableStatic) {
     const result = caches.open(CACHE_NAME).then(cache =>
-      cache.match(request, { ignoreSearch: true }).then(cached => {
+      cache.match(request).then(cached => {
         if (cached) return cached;
         return fetch(request).then(async response => {
           if (response.ok || response.type === 'opaque') {
             await cache.put(request, response.clone());
           }
           return response;
-        });
+        }).catch(() => cache.match(request, { ignoreSearch: true }));
       })
     );
     event.waitUntil(result.then(() => null, () => null));

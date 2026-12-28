@@ -303,6 +303,21 @@ function renderVacations(container) {
         return totalConsumed;
     }
 
+    function renderLoadError(msg) {
+        const sedeTitle = document.getElementById('vSedeTitle');
+        if (sedeTitle) sedeTitle.innerText = 'Error al cargar';
+        const histEl = document.getElementById('myHistory');
+        if (histEl) {
+            histEl.innerHTML = `<div style="padding:12px; border-radius:10px; border:1px solid #ef4444; background:rgba(239,68,68,0.08); color:var(--text-main);">
+                <div style="font-weight:700; margin-bottom:6px;">No se pudieron cargar tus vacaciones</div>
+                <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:10px;">${esc(msg || 'Error de conexión con el servidor.')}</div>
+                <button type="button" id="vacRetryBtn" class="btn-primary" style="font-size:0.8rem; padding:6px 12px;">Reintentar</button>
+            </div>`;
+            document.getElementById('vacRetryBtn')?.addEventListener('click', () => loadData());
+        }
+        showToast("Error de carga", msg || "No se pudo sincronizar con el servidor.");
+    }
+
     async function loadData() {
         try {
             const [uRes, aRes] = await Promise.all([
@@ -391,7 +406,7 @@ function renderVacations(container) {
                 updateLegend({}, {});
             }
 
-            if (uRes.status === 'success') {
+            if (uRes && uRes.status === 'success') {
                 holidayDates = uRes.festivos || [];
                 const sedeTitle = document.getElementById('vSedeTitle');
                 if (sedeTitle) sedeTitle.innerText = "Calendario de";
@@ -421,10 +436,12 @@ function renderVacations(container) {
                 renderHistory(hist);
                 buildCalendar(userColorMap);
                 updateSummary();
+            } else {
+                renderLoadError(uRes?.message || "No se pudo cargar el historial de vacaciones.");
             }
         } catch (e) { 
             console.error("Shielding error in loadData:", e); 
-            showToast("Error de carga", "No se pudo sincronizar con el servidor. Reintentando...");
+            renderLoadError(e?.message || "No se pudo sincronizar con el servidor.");
         }
     }
 

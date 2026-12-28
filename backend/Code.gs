@@ -21,7 +21,7 @@ const CONFIG = {
   SALES_SOURCE_SS_ID: "1jyFVtRZdBR_VcQGRwunktGyEtILNsCSaLX_AOdEhqQM",
   CALENDARIO_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbzBlkQgHjuAWBxDGj5Pb9vmFV-9rZSa121HD0CSX5rpGslarqXfg5C8lFzyDJKDaylz/exec",
   CALENDARIO_WEB_URL: "https://vicpra23.github.io/Calendario-Xiaomi/",
-  VERSION: "V55.8",
+  VERSION: "V56.0",
   ADMINS: ["Training Manager", "Training Coordinator", "Training Creator"]
 };
 
@@ -546,8 +546,10 @@ function getLoginUsers() {
 
 function updateRequestStatus(id, status) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
     const s = ss.getSheetByName(CONFIG.VACACIONES_SHEET_NAME);
     const d = s.getDataRange().getValues();
@@ -560,13 +562,20 @@ function updateRequestStatus(id, status) {
         }
     }
     return { status: "error", message: "ID no encontrado" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function modifyBaseDays(user, delta) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
     let s = ss.getSheetByName(CONFIG.USUARIOS_SHEET_NAME);
     const d = s.getDataRange().getValues();
@@ -581,13 +590,20 @@ function modifyBaseDays(user, delta) {
       }
     }
     return { status: "error", message: "Usuario no encontrado" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function modifyExtraDays(user, delta) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
     let s = ss.getSheetByName(CONFIG.DIAS_EXTRAS_SHEET_NAME);
     if (!s) s = ss.insertSheet(CONFIG.DIAS_EXTRAS_SHEET_NAME);
@@ -607,7 +623,12 @@ function modifyExtraDays(user, delta) {
     s.appendRow([user, Math.max(0, delta)]);
     _invalidateCache(CONFIG.USUARIOS_SS_ID, CONFIG.DIAS_EXTRAS_SHEET_NAME);
     return { status: "success" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 // --- VACATION PERIOD ROLLOVER (FEB 1 -> JAN 31) ---
@@ -1024,8 +1045,10 @@ function getVacationData(user, forceRefresh = false, skipLock = false) {
 
 function handleRequestVacation(req) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     if (!req.user || !Array.isArray(req.dates) || req.dates.length < 1 || req.dates.length > 60) {
       return { status: "error", message: "La solicitud no contiene un rango de fechas válido." };
     }
@@ -1094,7 +1117,11 @@ function handleRequestVacation(req) {
     }
     _invalidateCache(CONFIG.USUARIOS_SS_ID, CONFIG.VACACIONES_SHEET_NAME);
     return { status: "success" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function formatDateS(iso) { 
@@ -1574,7 +1601,8 @@ function getReportsHistory(p) {
         dispositivos: (d[i][colMap.DISP_MOVIL] || "").toString(), 
         dispositivos_no_movil: (d[i][colMap.DISP_ECO] || "").toString(), 
         comentarios: (d[i][colMap.COMENTARIOS] || "").toString(),
-        photoLinks: (d[i][colMap.FOTOS] || "").toString()
+        photoLinks: (d[i][colMap.FOTOS] || "").toString(),
+        storeCode: (colMap.STORE_CODE !== undefined ? (d[i][colMap.STORE_CODE] || "") : "").toString().trim().toUpperCase()
       });
       if (result.length >= limit) break;
     }
@@ -1618,9 +1646,13 @@ function _findReportRowIndex(s, reqIdRaw, fallbackRowIdx) {
     }
     if (rowIdx === -1 && tsMatches.length === 1) {
       rowIdx = tsMatches[0];
+    } else if (rowIdx === -1 && tsMatches.length > 1 && fallbackRowIdx !== undefined) {
+      const parsedFallback = parseInt(fallbackRowIdx, 10);
+      if (tsMatches.indexOf(parsedFallback) !== -1) rowIdx = parsedFallback;
     }
   }
-  if (rowIdx === -1 && fallbackRowIdx !== undefined) {
+  const hasExpectedTs = Boolean(reqId && /^RID_(\d+)_(\d+)$/.test(reqId) && Number(reqId.match(/^RID_(\d+)_(\d+)$/)[1]) > 0);
+  if (rowIdx === -1 && !hasExpectedTs && fallbackRowIdx !== undefined) {
     const parsedRowIdx = parseInt(fallbackRowIdx, 10);
     if (parsedRowIdx >= 2 && parsedRowIdx <= s.getLastRow()) {
       rowIdx = parsedRowIdx;
@@ -1751,35 +1783,20 @@ function updateReport(p, session) {
 
 function deleteReport(p, session) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const id = p.id;
     if (!id) throw new Error("ID de reporte no proporcionado.");
     
     const s = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID).getSheetByName(CONFIG.REPORTES_SHEET_NAME);
     const colMap = _getColMap(s);
-    const d = s.getDataRange().getValues();
+    const targetRow = _findReportRowIndex(s, id, p.rowIdx);
     
-    let targetRow = -1;
-    for (let i = d.length - 1; i >= 1; i--) {
-      // FIX SENIOR: El timestamp debe ser consistente incluso si viene de caché (string) o de hoja (Date)
-      const dVal = d[i][0];
-      let rowTimestamp = 0;
-      if (dVal) {
-          const parsed = (dVal instanceof Date) ? dVal : new Date(dVal);
-          rowTimestamp = isNaN(parsed.getTime()) ? 0 : parsed.getTime();
-      }
-      const currentUniqueId = "RID_" + rowTimestamp + "_" + i;
-      
-      if (currentUniqueId === id) {
-        targetRow = i + 1;
-        break;
-      }
-    }
-    
-    if (targetRow === -1) throw new Error("No se encontró el reporte.");
+    if (targetRow < 2) throw new Error("No se encontró el reporte.");
 
-    const targetData = d[targetRow - 1];
+    const targetData = s.getRange(targetRow, 1, 1, s.getLastColumn()).getValues()[0];
     const targetTrainer = (targetData[colMap.TRAINER] || targetData[1] || "").toString().trim().toLowerCase();
     const sessionUser = (session && session.user || "").toString().trim().toLowerCase();
     if (!session || (session.role !== "Admin" && targetTrainer !== sessionUser)) {
@@ -1789,7 +1806,12 @@ function deleteReport(p, session) {
     s.deleteRow(targetRow);
     _invalidateCache(CONFIG.REPORTES_SS_ID, CONFIG.REPORTES_SHEET_NAME);
     return { status: "success", message: "Reporte eliminado" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function getWeekNumber(d) {
@@ -1962,7 +1984,8 @@ function _validateReportData(input) {
     dispositivos: text(data.dispositivos, 1000),
     dispositivos_no_movil: text(data.dispositivos_no_movil, 1000),
     comentarios: text(data.comentarios, 5000),
-    existingPhotos: text(data.existingPhotos, 10000, true)
+    existingPhotos: text(data.existingPhotos, 10000, true),
+    storeCode: text(data.storeCode, 40).toUpperCase()
   };
   if (!result.trainer || !result.cuenta || !/^\d{4}-\d{2}-\d{2}$/.test(result.fecha) || allowedMethods.indexOf(result.metodologia) === -1) {
     const error = new Error("El reporte contiene campos obligatorios o valores no válidos.");
@@ -2065,8 +2088,10 @@ function getMessages(p) {
 
 function handleMarkMessageRead(p, session) {
     const lock = LockService.getScriptLock();
+    let locked = false;
     try {
       lock.waitLock(10000);
+      locked = true;
       const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
       const smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
       if (!smsg) return { status: "error", message: "No sheet" };
@@ -2083,7 +2108,12 @@ function handleMarkMessageRead(p, session) {
         }
       }
       return { status: "error", message: "Not found ID" };
-    } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    } catch(e) { return { status: "error", message: e.toString() }; } finally {
+      if (locked) {
+        try { SpreadsheetApp.flush(); } catch (flushErr) {}
+        try { lock.releaseLock(); } catch (relErr) {}
+      }
+    }
 }
 
 function _appendMessagesBatch(rows) {
@@ -2100,8 +2130,10 @@ function _appendMessagesBatch(rows) {
 
 function handleMarkAllMessagesRead(p) {
     const lock = LockService.getScriptLock();
+    let locked = false;
     try {
         lock.waitLock(10000);
+        locked = true;
         const target = (p.user || "").toString().trim().toLowerCase();
         const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
         const smsg = ss.getSheetByName(CONFIG.MENSAJES_SHEET_NAME);
@@ -2124,7 +2156,12 @@ function handleMarkAllMessagesRead(p) {
             if (changed) smsg.getRange(2, 6, colF.length, 1).setValues(colF);
         }
         return { status: "success" };
-    } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    } catch(e) { return { status: "error", message: e.toString() }; } finally {
+        if (locked) {
+            try { SpreadsheetApp.flush(); } catch (flushErr) {}
+            try { lock.releaseLock(); } catch (relErr) {}
+        }
+    }
 }
 
 function notifyAdmins(text, fromUser) {
@@ -2220,8 +2257,10 @@ function getWeeklySchedule(p) {
 
 function adminProcessSelection(req) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const action = req.opAction; 
     if (action === 'notify_materials') {
         const msg = req.mensajeNovedad ? req.mensajeNovedad : "Nuevos materiales disponibles en tu repositorio.";
@@ -2272,20 +2311,30 @@ function adminProcessSelection(req) {
             return new Date(y, parseInt(p[1]) - 1, parseInt(p[0]));
         };
 
-        const startDate = parseMatch(matches[0]);
-        const endDate = matches.length > 1 ? parseMatch(matches[matches.length - 1]) : startDate;
-        
+        const isRangeLabel = /\bal\b/i.test(rangeStr) && !/^D[ií]as:/i.test(rangeStr.trim());
         let daysInRow = [];
-        let cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-        let curEnd = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
-        
-        while(cur.getTime() <= curEnd.getTime()) {
-           const dow = cur.getDay();
-           const iso = toISO(cur);
-           if (dow !== 0 && dow !== 6 && !userFestivos.has(iso)) {
-               daysInRow.push(new Date(cur.getTime()));
-           }
-           cur.setDate(cur.getDate()+1);
+        if (isRangeLabel && matches.length > 1) {
+            const startDate = parseMatch(matches[0]);
+            const endDate = parseMatch(matches[matches.length - 1]);
+            let cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+            let curEnd = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+            while(cur.getTime() <= curEnd.getTime()) {
+               const dow = cur.getDay();
+               const iso = toISO(cur);
+               if (dow !== 0 && dow !== 6 && !userFestivos.has(iso)) {
+                   daysInRow.push(new Date(cur.getTime()));
+               }
+               cur.setDate(cur.getDate()+1);
+            }
+        } else {
+            matches.forEach(mStr => {
+                const cur = parseMatch(mStr);
+                const dow = cur.getDay();
+                const iso = toISO(cur);
+                if (dow !== 0 && dow !== 6 && !userFestivos.has(iso)) {
+                    daysInRow.push(cur);
+                }
+            });
         }
 
         let thisRowRemoved = false;
@@ -2350,11 +2399,42 @@ function adminProcessSelection(req) {
           }
       });
       
+      const toISO = (dateObj) => dateObj.getFullYear() + "-" + String(dateObj.getMonth() + 1).padStart(2, '0') + "-" + String(dateObj.getDate()).padStart(2, '0');
+      const dF = _getValuesCached(CONFIG.USUARIOS_SS_ID, CONFIG.FESTIVOS_SHEET_NAME);
+      const userFestivos = new Set();
+      for (let f = 1; f < dF.length; f++) {
+        if (dF[f][0] && dF[f][0].toString().trim().toLowerCase() === userNorm) {
+          for (let col = 3; col < dF[f].length; col++) {
+            const dO = parseDateStable(dF[f][col]);
+            if (dO) userFestivos.add(toISO(dO));
+          }
+          break;
+        }
+      }
+
       Object.keys(groups).forEach((m, idx) => {
-          const sDates = groups[m].sort();
-          let label = sDates.length > 1 
-            ? "Del " + Utilities.formatDate(parseDateStable(sDates[0]), Session.getScriptTimeZone(), "dd/MM/yy") + " al " + Utilities.formatDate(parseDateStable(sDates[sDates.length - 1]), Session.getScriptTimeZone(), "dd/MM/yy")
-            : "Día " + Utilities.formatDate(parseDateStable(sDates[0]), Session.getScriptTimeZone(), "dd/MM/yy");
+          const sDates = Array.from(new Set(groups[m])).sort();
+          let label = "";
+          if (sDates.length === 1) {
+              label = "Día " + Utilities.formatDate(parseDateStable(sDates[0]), Session.getScriptTimeZone(), "dd/MM/yy");
+          } else {
+              const firstD = parseDateStable(sDates[0]);
+              const lastD = parseDateStable(sDates[sDates.length - 1]);
+              const expectedWorkDays = [];
+              const cur = new Date(firstD.getFullYear(), firstD.getMonth(), firstD.getDate());
+              while (cur.getTime() <= lastD.getTime()) {
+                  const dow = cur.getDay();
+                  const iso = toISO(cur);
+                  if (dow !== 0 && dow !== 6 && !userFestivos.has(iso)) expectedWorkDays.push(iso);
+                  cur.setDate(cur.getDate() + 1);
+              }
+              const isContiguous = expectedWorkDays.length === sDates.length && expectedWorkDays.every((dIso, k) => dIso === sDates[k]);
+              if (isContiguous) {
+                  label = "Del " + Utilities.formatDate(firstD, Session.getScriptTimeZone(), "dd/MM/yy") + " al " + Utilities.formatDate(lastD, Session.getScriptTimeZone(), "dd/MM/yy");
+              } else {
+                  label = "Días: " + sDates.map(dIso => Utilities.formatDate(parseDateStable(dIso), Session.getScriptTimeZone(), "dd/MM/yy")).join(", ");
+              }
+          }
           const id = "ADM_" + Date.now() + "_" + Math.floor(Math.random()*1000) + "_" + idx;
           s.appendRow([new Date(), req.user, label, m, type, "Aprobado", sDates.length, id]);
       });
@@ -2363,13 +2443,20 @@ function adminProcessSelection(req) {
       notifyUser(req.user, `Admin ha ASIGNADO ${type} en tu calendario para: ${req.dates.join(", ")}.`);
       return { status: "success", action: "added" };
     }
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function saveWeeklyAssignment(req) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
     lock.waitLock(10000);
+    locked = true;
     const ss = SpreadsheetApp.openById(CONFIG.USUARIOS_SS_ID);
     const s = ss.getSheetByName(CONFIG.PLANIFICACION_SHEET_NAME);
     const d = s.getDataRange().getValues();
@@ -2399,7 +2486,12 @@ function saveWeeklyAssignment(req) {
         notifyUser(req.user, "Se ha actualizado tu planificación semanal.");
     }
     return { status: "success" };
-  } catch(e) { return { status: "error", message: e.toString() }; } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } catch(e) { return { status: "error", message: e.toString() }; } finally {
+    if (locked) {
+      try { SpreadsheetApp.flush(); } catch (flushErr) {}
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 
 function parseDateStable(val) {
@@ -3695,8 +3787,11 @@ function _matrixRequests(day,items) {
   });
 }
 function _matrixSaveAssignment(req,session) {
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  const lock = LockService.getScriptLock();
+  let locked = false;
   try {
+    lock.waitLock(20000);
+    locked = true;
     const index = _matrixRead(req.date,req.date);
     const day = _matrixDay(index,req.date,req.user,req.expectedVersion,session);
     const items = _matrixValidateItems(req.items,day);
@@ -3704,14 +3799,21 @@ function _matrixSaveAssignment(req,session) {
     if (requests.length) _matrixExecuteRequests(requests);
     _matrixInvalidateWeeklyCache([req.date]);
     return {status:'success',source:'matrix-v1'};
-  } finally {lock.releaseLock();}
+  } finally {
+    if (locked) {
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 function _matrixTransfer(req,session) {
   if (req.mode !== 'copy' && req.mode !== 'move') _matrixError('INVALID_ITEMS','Acción no válida.');
   _matrixISO(req.sourceDate); _matrixISO(req.targetDate);
   if (req.sourceDate === req.targetDate && req.sourceUser === req.targetUser) _matrixError('INVALID_ITEMS','Origen y destino son el mismo día.');
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  const lock = LockService.getScriptLock();
+  let locked = false;
   try {
+    lock.waitLock(20000);
+    locked = true;
     const index = _matrixRead(req.sourceDate < req.targetDate ? req.sourceDate : req.targetDate, req.sourceDate > req.targetDate ? req.sourceDate : req.targetDate);
     const source = _matrixDay(index,req.sourceDate,req.sourceUser,req.sourceVersion,session);
     const target = _matrixDay(index,req.targetDate,req.targetUser,req.targetVersion,session);
@@ -3725,7 +3827,11 @@ function _matrixTransfer(req,session) {
     if (requests.length) _matrixExecuteRequests(requests);
     _matrixInvalidateWeeklyCache([req.sourceDate, req.targetDate]);
     return {status:'success',source:'matrix-v1'};
-  } finally {lock.releaseLock();}
+  } finally {
+    if (locked) {
+      try { lock.releaseLock(); } catch (relErr) {}
+    }
+  }
 }
 function _matrixExecuteRequests(requests) {
   if (!requests || !requests.length) return;
@@ -3892,6 +3998,20 @@ function _getOrCreateInsightSheet(ss, sheetName, headers) {
   return sheet;
 }
 
+function _normalizeTrainerMemberId(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const up = s.toUpperCase();
+  if (up === "TM" || up === "TM1" || up.indexOf("TOMAS") !== -1 || up.indexOf("TOMÁS") !== -1) return "TM1";
+  if (up === "TL" || up === "TL1" || up.indexOf("FRANCISCO") !== -1 || up.indexOf("JAVIER") !== -1) return "TL1";
+  if (up === "TB" || up === "TB1" || up.indexOf("CARLES") !== -1) return "TB1";
+  if (up === "TS" || up === "TS1" || up.indexOf("FABIO") !== -1) return "TS1";
+  if (up === "TN" || up === "TN1" || up.indexOf("HAMZA") !== -1) return "TN1";
+  if (up === "DAVID") return "David";
+  if (up === "COORD" || up === "VICTOR" || up === "TRAINING COORDINATOR" || up === "TRAINING MANAGER") return "COORD";
+  return s;
+}
+
 function getStoreInsightState(p, session) {
   try {
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
@@ -3924,23 +4044,44 @@ function getStoreInsightState(p, session) {
 
     let snapshots = toObjects(snapSheet);
     let syncError = "";
+    const isAdminSession = Boolean(session && session.role === "Admin");
     const todayIso = Utilities ? (function() { const d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); })() : "";
     const isFriday = (new Date()).getDay() === 5;
     const syncedToday = lastSyncMeta && String(lastSyncMeta.at || "").slice(0, 10) === todayIso;
-    if (effectiveSourceId && (snapshots.length === 0 || (isFriday && !syncedToday))) {
-      try {
-        const autoRes = syncSalesFromGoogleSheet({ spreadsheetId: effectiveSourceId, saveAsDefault: true }, { user: snapshots.length === 0 ? "AUTO_INITIAL_SYNC" : "AUTO_FRIDAY_ON_READ", role: "Admin" });
-        if (autoRes && autoRes.status === "success") {
-          snapshots = toObjects(snapSheet);
-          const rawMetaAfter = props.getProperty("SALES_LAST_SYNC_META");
-          if (rawMetaAfter) lastSyncMeta = JSON.parse(rawMetaAfter);
-        } else if (autoRes && autoRes.message) {
-          syncError = autoRes.message;
+    if (isAdminSession && effectiveSourceId && (snapshots.length === 0 || (isFriday && !syncedToday))) {
+      const syncCache = CacheService.getScriptCache();
+      if (!syncCache.get("AUTO_SYNC_GUARD_V1")) {
+        try {
+          syncCache.put("AUTO_SYNC_GUARD_V1", "1", 120);
+          const autoRes = syncSalesFromGoogleSheet({ spreadsheetId: effectiveSourceId, saveAsDefault: true }, { user: snapshots.length === 0 ? "AUTO_INITIAL_SYNC" : "AUTO_FRIDAY_ON_READ", role: "Admin" });
+          if (autoRes && autoRes.status === "success") {
+            snapshots = toObjects(snapSheet);
+            const rawMetaAfter = props.getProperty("SALES_LAST_SYNC_META");
+            if (rawMetaAfter) lastSyncMeta = JSON.parse(rawMetaAfter);
+          } else if (autoRes && autoRes.message) {
+            syncError = autoRes.message;
+          }
+        } catch (autoErr) {
+          syncError = autoErr.toString();
         }
-      } catch (autoErr) {
-        syncError = autoErr.toString();
       }
     }
+
+    const toNullableNum = function(v) {
+      if (v === null || v === undefined || v === "") return null;
+      if (typeof v === "number") return isFinite(v) ? v : null;
+      const s = String(v).trim();
+      if (!s) return null;
+      const n = Number(s.replace(",", "."));
+      return isFinite(n) ? n : null;
+    };
+    snapshots = snapshots.map(function(row) {
+      return Object.assign({}, row, {
+        target: toNullableNum(row.target),
+        sellOut: toNullableNum(row.sellOut),
+        daysReported: toNullableNum(row.daysReported)
+      });
+    });
 
     const storeMap = toObjects(mapSheet);
     const aliasToCode = {};
@@ -3979,21 +4120,63 @@ function getStoreInsightState(p, session) {
       ? _fetchCalendarioWeeklyContext(storeMap)
       : { agendaConnected: false, calendarEvents: [], blockedDays: {}, calendarTeam: [] };
 
+    let outStoreMap = storeMap;
+    let outSnapshots = snapshots;
+    let outCases = toObjects(caseSheet);
+    let outReports = completedReports;
+    let outEvents = calCtx.calendarEvents;
+    let outBlocked = calCtx.blockedDays;
+    let outImportLog = toObjects(logSheet).slice(-20);
+
+    if (!isAdminSession) {
+      const trainerMember = _normalizeTrainerMemberId(session && session.user);
+      const allowedCodes = {};
+      outSnapshots = snapshots.filter(function(r) {
+        const match = trainerMember && _normalizeTrainerMemberId(r.owner) === trainerMember;
+        if (match && r.storeCode) allowedCodes[String(r.storeCode).trim().toUpperCase()] = true;
+        return match;
+      });
+      outStoreMap = storeMap.filter(function(m) {
+        const c = String(m.storeCode || "").trim().toUpperCase();
+        const match = (trainerMember && _normalizeTrainerMemberId(m.owner) === trainerMember) || Boolean(allowedCodes[c]);
+        if (match && c) allowedCodes[c] = true;
+        return match;
+      });
+      outCases = outCases.filter(function(c) {
+        return Boolean(allowedCodes[String(c.storeCode || "").trim().toUpperCase()]);
+      });
+      outReports = completedReports.filter(function(rep) {
+        return Boolean(allowedCodes[String(rep.storeCode || "").trim().toUpperCase()]);
+      });
+      outEvents = (calCtx.calendarEvents || []).filter(function(ev) {
+        return trainerMember && _normalizeTrainerMemberId(ev.memberId) === trainerMember;
+      });
+      const filteredBlocked = {};
+      Object.keys(calCtx.blockedDays || {}).forEach(function(k) {
+        const parts = k.split("|");
+        if (trainerMember && _normalizeTrainerMemberId(parts[0]) === trainerMember) {
+          filteredBlocked[k] = calCtx.blockedDays[k];
+        }
+      });
+      outBlocked = filteredBlocked;
+      outImportLog = [];
+    }
+
     return {
       status: "success",
       sourceConfigured: Boolean(effectiveSourceId),
       syncError: syncError,
       lastSyncMeta: lastSyncMeta,
       agendaConnected: calCtx.agendaConnected,
-      calendarEvents: calCtx.calendarEvents,
-      blockedDays: calCtx.blockedDays,
+      calendarEvents: outEvents,
+      blockedDays: outBlocked,
       calendarTeam: calCtx.calendarTeam || [],
       calendarWebUrl: CONFIG.CALENDARIO_WEB_URL,
-      storeMap: storeMap,
-      snapshots: snapshots,
-      cases: toObjects(caseSheet),
-      completedReports: completedReports,
-      importLog: toObjects(logSheet).slice(-20)
+      storeMap: outStoreMap,
+      snapshots: outSnapshots,
+      cases: outCases,
+      completedReports: outReports,
+      importLog: outImportLog
     };
   } catch (e) {
     return { status: "error", message: e.toString() };
@@ -4146,6 +4329,33 @@ function upsertInsightCase(req, session) {
       return { status: "error", message: "Para cerrar el caso registra una conducta observable en revisita." };
     }
     const ss = SpreadsheetApp.openById(CONFIG.REPORTES_SS_ID);
+    if (!session || session.role !== "Admin") {
+      const trainerMember = _normalizeTrainerMemberId(session && session.user);
+      const mapSheetCheck = ss.getSheetByName(CONFIG.STORE_MAP_SHEET_NAME);
+      const snapSheetCheck = ss.getSheetByName(CONFIG.SALES_SNAPSHOTS_SHEET_NAME);
+      let storeOwner = "";
+      if (mapSheetCheck) {
+        const mv = mapSheetCheck.getDataRange().getValues();
+        for (let m = 1; m < mv.length; m++) {
+          if (String(mv[m][0] || "").trim().toUpperCase() === code) {
+            storeOwner = String(mv[m][6] || "").trim();
+            break;
+          }
+        }
+      }
+      if (!storeOwner && snapSheetCheck) {
+        const sv = snapSheetCheck.getDataRange().getValues();
+        for (let sIdx = 1; sIdx < sv.length; sIdx++) {
+          if (String(sv[sIdx][1] || "").trim().toUpperCase() === code) {
+            storeOwner = String(sv[sIdx][12] || "").trim();
+            break;
+          }
+        }
+      }
+      if (!trainerMember || !storeOwner || _normalizeTrainerMemberId(storeOwner) !== trainerMember) {
+        return { status: "error", code: "FORBIDDEN", message: "No tienes permiso para modificar casos de otra zona/formador." };
+      }
+    }
     const headers = ["caseId", "storeCode", "gama", "status", "detectedSignal", "contextCheck", "actionTaken", "observableBehavior", "reviewDate", "updatedBy", "updatedAt", "workedTopic", "behaviorImproved", "actionDate"];
     lock.waitLock(10000);
     locked = true;
@@ -4157,24 +4367,30 @@ function upsertInsightCase(req, session) {
     const nowIso = new Date().toISOString();
     let foundIdx = -1;
     let existingId = "";
+    let existingDetectedSignal = "";
+    let existingReviewDate = "";
     let existingActionDate = "";
     for (let i = 1; i < vals.length; i++) {
       if (String(vals[i][1] || "").trim().toUpperCase() === code && String(vals[i][2] || "").trim().toUpperCase() === gama && String(vals[i][3] || "") !== "Cerrado") {
         foundIdx = i + 1;
         existingId = String(vals[i][0] || "");
+        existingDetectedSignal = String(vals[i][4] || "").trim();
+        existingReviewDate = String(vals[i][8] || "").trim();
         existingActionDate = String(vals[i][13] || "").trim();
         break;
       }
     }
     const caseId = existingId || String(req.caseId || ("CASE-" + code + "-" + gama));
+    const detectedSignal = req.detectedSignal !== undefined ? String(req.detectedSignal || "").trim() : existingDetectedSignal;
+    const reviewDate = req.reviewDate !== undefined ? String(req.reviewDate || "").trim() : existingReviewDate;
     const workedTopic = String(req.workedTopic || "").trim();
     const behaviorImproved = String(req.behaviorImproved || "pending").trim();
     const actionTaken = String(req.actionTaken || "").trim();
     const actionDate = String(req.actionDate || "").trim() || existingActionDate || ((actionTaken || workedTopic) ? nowIso.slice(0, 10) : "");
     const rowArr = [
-      caseId, code, gama, status, String(req.detectedSignal || "").trim(),
+      caseId, code, gama, status, detectedSignal,
       String(req.contextCheck || "pending").trim(), actionTaken,
-      behavior, String(req.reviewDate || "").trim(), session.user, nowIso,
+      behavior, reviewDate, session.user, nowIso,
       workedTopic, behaviorImproved, actionDate
     ];
     if (foundIdx >= 2) {

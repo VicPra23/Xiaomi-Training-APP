@@ -1,6 +1,21 @@
 XIAOMI TRAINER INTRANET - CHANGELOG DE AUDITORÍA Y ACTUALIZACIÓN
-Versión revisada: 55.8
-Fecha: 22/12/2026
+Versión revisada: 56.0
+Fecha: 28/12/2026
+
+VERSIÓN 56.0
+- Nueva pestaña dedicada **Tiendas** (`#tiendas`, `src/views/Stores.js`) separada de **Resumen** (`#dashboard`, `src/views/Dashboard.js`):
+  * Cabecera limpia con botón `⚙ Fuente y ajustes` plegable (enlace opcional del Sheet, demo sintética, CSV local y tabla de equivalencias).
+  * 4 mini-tarjetas KPI clickables y barra de filtros en 1 línea (`Zona`, `Formador`, `Cadena`, buscador rápido, `Solo bajo objetivo` y `Más filtros ▾`).
+  * Eliminado el cajón rojo de «Revisión de Canal»; integrado como filtro específico (`Revisión de canal`) dentro de `Más filtros`.
+  * Tabla compacta de **5 columnas** (`Tienda`, `Rendimiento`, `Motivo y prioridad`, `Estado y agenda`, `Acciones`) con detalle desplegable (`▾`) por tienda.
+  * Pestaña **Rutas por Zona (Borrador)** agrupada por Zona con exportación CSV por zona, exportación global de tiendas/rutas y copia rápida de resumen.
+
+VERSIÓN 55.9
+- Corrección de los 10 hallazgos críticos [Alta] de auditoría (`Code.gs`, `Dashboard.js`, `ReportForm.js`, `Vacations.js`, `storeInsightEngine.js`, `sw.js`):
+  * Seguridad y RBAC: eliminada inyección XSS en `onerror` de miniaturas (`data-fallback-thumb` + validación `fileId`); validación de rol/pertenencia en `upsertInsightCase` y filtrado estricto por formador en `getStoreInsightState` (sin auto-sync desde usuarios estándar y con guard de concurrencia).
+  * Contrato `storeCode` y saneamiento numérico: añadido `storeCode` a `_validateReportData` y `getReportsHistory`, normalización de cadenas (`MediaMarkt` ↔ `MM`) en `storeInsightEngine.js`, preservación de `#storeCode` en `ReportForm.js` sin acumular listeners, y conversión de `""` / errores de fórmula a `null` antes de operar.
+  * Concurrencia, IDs y vacaciones: bandera `locked` + `try/catch` en `finally` en las 8 mutaciones de `Code.gs`; `_findReportRowIndex` compartido con `deleteReport` sin confiar en `fallbackRowIdx` si el timestamp no coincide; `adminProcessSelection` respeta días no contiguos (`Días: ...`) y `Vacations.js` muestra error con botón `Reintentar`.
+  * Resiliencia y SW: `sw.js` respeta `?v=` en caché antes de hacer fallback offline; rollback optimista en `saveStoreEquivalence` y `upsertInsightCase` sin falsos avisos «Revisita requerida»; timeouts + `try/catch` en compresión HEIC/canvas de `ReportForm.js`.
 
 VERSIÓN 55.8
 - Corrección de los 5 fallos auditados y mejoras de fiabilidad, planificación, prioridad comercial, impacto medible y privacidad (`storeInsightEngine.js`, `backend/Code.gs`, `api.js`, `Dashboard.js`):

@@ -506,13 +506,20 @@ function renderReport(container, editData = null) {
                 const eqList = Array.isArray(window._approvedStoreEquivalences) ? window._approvedStoreEquivalences : [];
                 if (engine && eqList.length > 0 && storeNameVal) {
                     const resolved = engine.resolveStoreIdentity({ cuenta: val, distribuidor: storeNameVal }, eqList);
-                    hiddenCode.value = resolved.matched ? resolved.storeCode : '';
+                    if (resolved.matched) {
+                        hiddenCode.value = resolved.storeCode;
+                        return;
+                    }
+                }
+                const editDist = String(editData?.distribuidor || '').replace(/^\+ /, '').trim();
+                if (editData?.storeCode && String(storeNameVal || '').trim() === editDist) {
+                    hiddenCode.value = String(editData.storeCode).trim().toUpperCase();
                 } else {
                     hiddenCode.value = '';
                 }
             };
             if (tsTienda) tsTienda.on('change', syncApprovedStoreCode);
-            ds.addEventListener('change', (ev) => syncApprovedStoreCode(ev.target.value));
+            ds.onchange = (ev) => syncApprovedStoreCode(ev.target.value);
 
             if(editData && editData.distribuidor) {
                 const cleanVal = editData.distribuidor.replace(/^\+ /, '');
@@ -601,11 +608,15 @@ function renderReport(container, editData = null) {
                     await window.loadScriptOnce('https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js', 'heic2any');
                 }
                 if (typeof heic2any !== 'undefined') {
-                    const blob = await heic2any({
-                        blob: file,
-                        toType: "image/jpeg",
-                        quality: 0.7
-                    });
+                    const heicTimeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Tiempo agotado al convertir HEIC.')), 20000));
+                    const blob = await Promise.race([
+                        heic2any({
+                            blob: file,
+                            toType: "image/jpeg",
+                            quality: 0.7
+                        }),
+                        heicTimeout
+                    ]);
                     fileToProcess = Array.isArray(blob) ? blob[0] : blob;
                 }
             } catch (e) {
@@ -638,32 +649,52 @@ function renderReport(container, editData = null) {
         return new Promise((resolve, reject) => {
             const img = new Image();
             const url = URL.createObjectURL(fileToProcess);
-            img.onload = () => {
+            let settled = false;
+            const cleanup = () => {
+                clearTimeout(fallbackTimer);
                 URL.revokeObjectURL(url);
-                const canvas = document.createElement('canvas');
-                let width = img.width;
-                let height = img.height;
-
-                if (width > height) {
-                    if (width > maxWidth) {
-                        height = Math.round(height * (maxWidth / width));
-                        width = maxWidth;
-                    }
-                } else {
-                    if (height > maxWidth) {
-                        width = Math.round(width * (maxWidth / height));
-                        height = maxWidth;
-                    }
-                }
-
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0, width, height);
-                resolve(canvas.toDataURL('image/jpeg', quality));
             };
-            img.onerror = (err) => {
-                URL.revokeObjectURL(url);
+            const fallbackTimer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error("Tiempo agotado al comprimir la imagen."));
+            }, 25000);
+            img.onload = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                try {
+                    const canvas = document.createElement('canvas');
+                    let width = img.width;
+                    let height = img.height;
+
+                    if (width > height) {
+                        if (width > maxWidth) {
+                            height = Math.round(height * (maxWidth / width));
+                            width = maxWidth;
+                        }
+                    } else {
+                        if (height > maxWidth) {
+                            width = Math.round(width * (maxWidth / height));
+                            height = maxWidth;
+                        }
+                    }
+
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) throw new Error('Contexto 2D no disponible.');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    resolve(canvas.toDataURL('image/jpeg', quality));
+                } catch (err) {
+                    reject(err instanceof Error ? err : new Error("Error al comprimir la imagen."));
+                }
+            };
+            img.onerror = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
                 reject(new Error("Error al cargar la imagen para compresión"));
             };
             img.src = url;

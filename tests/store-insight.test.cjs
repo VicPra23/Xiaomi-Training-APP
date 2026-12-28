@@ -132,6 +132,7 @@ test('security: no real W51 store codes anywhere and no private spreadsheet ID i
     const js = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'storeInsightEngine.js'), 'utf8');
     const gs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
     const dash = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    const stores = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
     const apiJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'api.js'), 'utf8');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
@@ -142,8 +143,9 @@ test('security: no real W51 store codes anywhere and no private spreadsheet ID i
         assert.equal(js.includes(forbiddenCode), false, `Forbidden real token in engine`);
         assert.equal(gs.includes(forbiddenCode), false, `Forbidden real token in Code.gs`);
         assert.equal(dash.includes(forbiddenCode), false, `Forbidden real token in Dashboard.js`);
+        assert.equal(stores.includes(forbiddenCode), false, `Forbidden real token in Stores.js`);
     }
-    for (const pubFile of [csv, js, dash, apiJs, html, swJs]) {
+    for (const pubFile of [csv, js, dash, stores, apiJs, html, swJs]) {
         assert.equal(pubFile.includes(privateSheetId), false, 'Private Spreadsheet ID must never be in public frontend files');
     }
 });
@@ -296,6 +298,7 @@ test('V55.4: normalizeCalendarMemberId maps trainer aliases and isolates each tr
 test('V55.5: initStoreInsightPanel mounts without ReferenceError for Admin and Trainer sessions', () => {
     const vm = require('node:vm');
     const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
 
     // Verify esc is declared before try { in renderDashboard
     const tryIdx = dashCode.indexOf('try {');
@@ -326,7 +329,7 @@ test('V55.5: initStoreInsightPanel mounts without ReferenceError for Admin and T
             return els.get(id);
         };
         const sandbox = {
-            window: { StoreInsightEngine: engine, escapeHTML: s => String(s ?? ''), location: { hash: '#dashboard' }, addEventListener: () => {} },
+            window: { StoreInsightEngine: engine, escapeHTML: s => String(s ?? ''), location: { hash: '#tiendas' }, addEventListener: () => {} },
             document: {
                 getElementById: (id) => getEl(id),
                 createElement: () => makeEl('dyn')
@@ -336,7 +339,7 @@ test('V55.5: initStoreInsightPanel mounts without ReferenceError for Admin and T
             console, setTimeout, clearTimeout, URLSearchParams, Date, Array, Object, Set, Map, Number, String, Boolean, JSON, Math
         };
         vm.createContext(sandbox);
-        vm.runInContext(dashCode, sandbox);
+        vm.runInContext(storesCode, sandbox);
         sandbox.initStoreInsightPanel(ctxArg);
         return els;
     };
@@ -367,11 +370,11 @@ test('V55.6: single-cut severe deviation flags underperforming stores worst-firs
     });
     assert.ok(routeForced.drafts.some(d => d.storeCode === 'DEMO-GOOD'), 'forcedStoreCodes must allow adding any chosen store to route');
 
-    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
-    assert.ok(dashCode.includes("mode: 'loading'"), 'Must start in loading mode instead of synthetic demo');
-    assert.ok(dashCode.includes('siRegionFilter'), 'Must expose region filter');
-    assert.ok(dashCode.includes('siOnlyUnderperforming'), 'Must expose underperforming filter');
-    assert.ok(dashCode.includes('siErrorBanner'), 'Must show explicit error banner instead of silent demo fallback');
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
+    assert.ok(storesCode.includes("mode: 'loading'"), 'Must start in loading mode instead of synthetic demo');
+    assert.ok(storesCode.includes('siRegionFilter'), 'Must expose region filter');
+    assert.ok(storesCode.includes('siOnlyUnderperforming'), 'Must expose underperforming filter');
+    assert.ok(storesCode.includes('siErrorBanner'), 'Must show explicit error banner instead of silent demo fallback');
 });
 
 test('V55.7: Code.gs deduplicated, fast permission guidance, and frontend cache/error resilience', () => {
@@ -388,10 +391,10 @@ test('V55.7: Code.gs deduplicated, fast permission guidance, and frontend cache/
     assert.ok(apiCode.includes("'getStoreInsightState'"), 'CACHEABLE_ACTIONS must include getStoreInsightState');
     assert.ok(apiCode.includes('getStoreInsightState: (params = {}) => sendGet("getStoreInsightState", params, true)'), 'getStoreInsightState must forward params and allow caching');
 
-    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
-    assert.ok(dashCode.includes('loadPrivateState(true, true)'), 'Retry button must force refresh');
-    assert.ok(dashCode.includes('forceRefresh ? { refresh: true } : {}'), 'loadPrivateState must forward refresh flag');
-    assert.ok(dashCode.includes('siState.errorMessage = errMsg;'), 'Sync button must update siState.errorMessage on error');
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
+    assert.ok(storesCode.includes('loadPrivateState(true, true)'), 'Retry button must force refresh');
+    assert.ok(storesCode.includes('forceRefresh ? { refresh: true } : {}'), 'loadPrivateState must forward refresh flag');
+    assert.ok(storesCode.includes('siState.errorMessage = errMsg;'), 'Sync button must update siState.errorMessage on error');
 });
 
 test('V55.8: fixes all 5 audited bugs and implements reliability, capacity, commercial priority, impact & privacy', () => {
@@ -517,4 +520,93 @@ test('V55.8: fixes all 5 audited bugs and implements reliability, capacity, comm
     assert.equal(privUrl.searchParams.get('caseId'), null);
     assert.equal(privUrl.searchParams.get('reason'), null);
     assert.equal(privUrl.searchParams.get('objective'), null);
+});
+
+test('V55.9: fixes all 10 critical [Alta] audit findings across frontend, engine, sw.js, and Code.gs', () => {
+    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    const reportCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'ReportForm.js'), 'utf8');
+    const vacCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Vacations.js'), 'utf8');
+    const swCode = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8');
+
+    // #1: No inline onerror XSS in photo thumbnails; strict fileId validation + delegated error listener
+    assert.equal(dashCode.includes('onerror='), false, 'Dashboard.js must not use inline onerror attribute');
+    assert.ok(dashCode.includes('data-fallback-thumb='), 'Dashboard.js must use data-fallback-thumb');
+    assert.ok(dashCode.includes('/^[A-Za-z0-9_-]+$/.test(rawId)'), 'fileId must be strictly validated');
+
+    // #2: RBAC in getStoreInsightState and upsertInsightCase + Admin-only auto-sync
+    assert.ok(codeGs.includes('isAdminSession && effectiveSourceId'), 'Auto-sync must only run for Admin');
+    assert.ok(codeGs.includes('AUTO_SYNC_GUARD_V1'), 'Auto-sync must be guarded against duplicate concurrent runs');
+    assert.ok(codeGs.includes('No tienes permiso para modificar casos de otra zona/formador.'), 'upsertInsightCase must enforce RBAC');
+
+    // #3: MediaMarkt <-> MM chain normalization + storeCode in _validateReportData / getReportsHistory / ReportForm
+    assert.equal(engine.normalizeChainCode('MediaMarkt'), 'MM');
+    assert.equal(engine.normalizeChainCode('El Corte Inglés'), 'ECI');
+    const eq = [{ storeCode: 'DEMO-MM-01', chain: 'MM', excelName: 'MM Demo Sur A', appAlias: 'MM Demo Sur A', status: 'approved' }];
+    assert.equal(engine.resolveStoreIdentity({ cuenta: 'MediaMarkt', distribuidor: 'MM Demo Sur A' }, eq).storeCode, 'DEMO-MM-01');
+    assert.ok(codeGs.includes('storeCode: text(data.storeCode, 40).toUpperCase()'), '_validateReportData must preserve storeCode');
+    assert.ok(codeGs.includes('storeCode: (colMap.STORE_CODE !== undefined'), 'getReportsHistory must return storeCode');
+    assert.ok(reportCode.includes('ds.onchange = (ev) => syncApprovedStoreCode(ev.target.value)'), 'ReportForm must not accumulate change listeners');
+
+    // #4: Empty strings ("") and formula errors must become null, never 0 or "5030"
+    assert.equal(engine.computeExpectedTarget('', 'MM', 5, true).expectedTarget, null);
+    const emptyEval = engine.evaluateStoreInsights({
+        snapshots: [
+            { storeCode: 'DEMO-EMP-1', chain: 'MM', storeName: 'MM Vacía', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'ALL_MODELS', target: '', sellOut: '', daysReported: '', owner: 'TM1' },
+            { storeCode: 'DEMO-EMP-2', chain: 'MM', storeName: 'MM Parcial', region: 'Center', cluster: 'Madrid', isoYear: 2026, isoWeek: 51, gama: 'ALL_MODELS', target: 50, sellOut: 30, daysReported: 7, owner: 'TM1' }
+        ],
+        config: { todayDate: '2026-12-22T12:00:00Z' }
+    });
+    assert.equal(emptyEval.rows.find(r => r.storeCode === 'DEMO-EMP-1').actualAllSellOut, null);
+    assert.equal(emptyEval.rows.find(r => r.storeCode === 'DEMO-EMP-1').isUnderperforming, false);
+    assert.equal(emptyEval.rows[0].peerGroup.includes('5030'), false, 'Peer group must never concatenate strings');
+
+    // #5: All ScriptLock finally blocks in Code.gs must check if (locked)
+    const releaseCount = (codeGs.match(/lock\.releaseLock\(\)/g) || []).length;
+    const guardedFinallyCount = (codeGs.match(/if \(locked\) \{|if \(lock\) lock\.releaseLock/g) || []).length;
+    assert.ok(guardedFinallyCount >= releaseCount, 'Every lock.releaseLock() must be guarded by if (locked)');
+
+    // #6: adminProcessSelection handles non-contiguous "Días: ..." and Vacations.js renders #vacRetryBtn on error
+    assert.ok(codeGs.includes('const isRangeLabel = /\\bal\\b/i.test(rangeStr)'), 'adminProcessSelection must distinguish Días: from Del...al');
+    assert.ok(codeGs.includes('label = "Días: " + sDates.map'), 'adminProcessSelection must emit Días: for non-contiguous dates');
+    assert.ok(vacCode.includes('id="vacRetryBtn"'), 'Vacations.js must offer retry button on load error');
+
+    // #7: deleteReport uses _findReportRowIndex and fallbackRowIdx never overrides mismatched timestamp
+    assert.ok(codeGs.includes('const targetRow = _findReportRowIndex(s, id, p.rowIdx);'), 'deleteReport must use _findReportRowIndex');
+    assert.ok(codeGs.includes('if (rowIdx === -1 && !hasExpectedTs && fallbackRowIdx !== undefined)'), '_findReportRowIndex must not use fallbackRowIdx on timestamp mismatch');
+
+    // #8: sw.js matches exact versioned request before offline ignoreSearch fallback
+    assert.ok(swCode.includes('cache.match(request).then(cached =>'), 'sw.js must check exact versioned cache first');
+    assert.ok(swCode.includes('.catch(() => cache.match(request, { ignoreSearch: true }))'), 'sw.js must only ignoreSearch on offline fallback');
+
+    // #9: Stores.js rolls back optimistic state & Code.gs preserves detectedSignal/reviewDate
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
+    assert.ok(storesCode.includes('item.status = prevStatus;'), 'Stores.js must roll back equivalence status on error');
+    assert.ok(storesCode.includes('siState.cases = prevCases;'), 'Stores.js must roll back siState.cases on server error');
+    assert.ok(codeGs.includes('req.detectedSignal !== undefined ? String(req.detectedSignal || "").trim() : existingDetectedSignal'), 'Code.gs must preserve detectedSignal');
+
+    // #10: ReportForm photo compression has timeouts and try/catch
+    assert.ok(reportCode.includes('heicTimeout'), 'heic2any must have a timeout');
+    assert.ok(reportCode.includes("Contexto 2D no disponible"), 'img.onload fallback must handle missing 2D context inside try/catch');
+});
+
+test('V56.0: dedicated #tiendas view with 5-column table, channel review filter, zone routes & CSV export', () => {
+    const mainCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    const swCode = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+    const dashCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Dashboard.js'), 'utf8');
+    const storesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'Stores.js'), 'utf8');
+
+    assert.ok(mainCode.includes("'#tiendas': { src: 'src/views/Stores.js?v=56.0', global: 'renderStores' }"), 'Router must register #tiendas');
+    assert.ok(mainCode.includes("case '#tiendas': renderStores(app); break;"), 'Router must renderStores for #tiendas');
+    assert.ok(swCode.includes("'./src/views/Stores.js'"), 'sw.js APP_SHELL must cache Stores.js');
+    assert.equal(dashCode.includes('storeInsightSection'), false, 'Dashboard.js must not embed Store Insight');
+    assert.ok(dashCode.includes("window.location.hash = '#tiendas'"), 'Dashboard jump button must navigate to #tiendas');
+
+    assert.equal(storesCode.includes('siChannelBanner'), false, 'Stores.js must NOT render red siChannelBanner');
+    assert.ok(storesCode.includes('siMoreFiltersPanel'), 'Stores.js must have collapsible #siMoreFiltersPanel');
+    assert.ok(storesCode.includes('siChannelReviewFilter'), 'Channel review must be a filter inside #siMoreFiltersPanel');
+    assert.ok(storesCode.includes('colspan="5"'), 'Desktop table must use compact 5-column layout');
+    assert.ok(storesCode.includes('si-zone-card') && storesCode.includes('si-export-zone-btn'), 'Routes must group by Zone with per-zone CSV export');
+    assert.ok(storesCode.includes('siExportRoutesCsvBtn') && storesCode.includes('siExportInboxCsvBtn'), 'Must expose CSV exports for routes and stores');
+    assert.ok(storesCode.includes("if (/^[=+\\-@]/.test(s)) s = `'${s}`;"), 'CSV export must sanitize formula prefixes');
 });

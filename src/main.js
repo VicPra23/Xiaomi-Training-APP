@@ -68,11 +68,12 @@ window.loadStyleOnce = href => {
 };
 
 const routeViews = {
-    '#dashboard': { src: 'src/views/Dashboard.js?v=55.8', global: 'renderDashboard', needsTomSelect: true },
-    '#report': { src: 'src/views/ReportForm.js?v=55.8', global: 'renderReport', needsTomSelect: true },
-    '#vacations': { src: 'src/views/Vacations.js?v=55.8', global: 'renderVacations' },
-    '#materials': { src: 'src/views/Materials.js?v=55.8', global: 'renderMaterials' },
-    '#mensajes': { src: 'src/views/Messages.js?v=55.8', global: 'renderMessages' }
+    '#dashboard': { src: 'src/views/Dashboard.js?v=56.0', global: 'renderDashboard', needsTomSelect: true },
+    '#tiendas': { src: 'src/views/Stores.js?v=56.0', global: 'renderStores' },
+    '#report': { src: 'src/views/ReportForm.js?v=56.0', global: 'renderReport', needsTomSelect: true },
+    '#vacations': { src: 'src/views/Vacations.js?v=56.0', global: 'renderVacations' },
+    '#materials': { src: 'src/views/Materials.js?v=56.0', global: 'renderMaterials' },
+    '#mensajes': { src: 'src/views/Messages.js?v=56.0', global: 'renderMessages' }
 };
 
 async function ensureRouteView(hash) {
@@ -291,10 +292,7 @@ async function navigateRouter() {
         }
         switch (hash) {
             case '#': renderLogin(app); break;
-            case '#tiendas':
-                window._scrollToStoreInsight = true;
-                window.location.hash = '#dashboard';
-                return;
+            case '#tiendas': renderStores(app); break;
             case '#dashboard': renderDashboard(app); break;
             case '#report': renderReport(app, window.reportEditData); break;
             case '#vacations': renderVacations(app); break;
